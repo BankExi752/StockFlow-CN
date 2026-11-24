@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, fmtPct, fmtNum, fmtMoney } from '../api'
@@ -29,6 +29,24 @@ let poll: any = null
 const showConfig = ref(true)
 const form = ref({ provider: 'glm', api_key: '', quick_model: '', deep_model: '' })
 const savingCfg = ref(false)
+const PROVIDERS: Record<string, { quick: string; deep: string }> = {
+  glm: { quick: 'glm-4-flash', deep: 'glm-4-plus' },
+  deepseek: { quick: 'deepseek-chat', deep: 'deepseek-reasoner' },
+  openai: { quick: 'gpt-4o-mini', deep: 'gpt-4o' },
+  qwen: { quick: 'qwen-plus', deep: 'qwen-max' },
+  stepfun: { quick: 'step-3.5-flash', deep: 'step-5-preview' }
+}
+const HINTS: Record<string, string> = {
+  glm: '智谱 key 可在 open.bigmodel.cn 免费申请，glm-4-flash 免费额度即可跑通全流程。',
+  stepfun: '阶跃星辰 key 在 platform.stepfun.com 申请；step-5-preview 需对应额度与实名，额度不足时把深度模型换成 step-3.5-flash 也能跑通。',
+  deepseek: 'DeepSeek key 在 platform.deepseek.com 申请。',
+  openai: 'OpenAI key 在 platform.openai.com 申请。',
+  qwen: '通义 key 在 bailian.console.aliyun.com 申请。'
+}
+const providerHint = computed(() => HINTS[form.value.provider] || '')
+const quickHint = computed(() => `默认 ${PROVIDERS[form.value.provider]?.quick || ''}`)
+const deepHint = computed(() => `默认 ${PROVIDERS[form.value.provider]?.deep || ''}`)
+watch(() => form.value.provider, () => { form.value.quick_model = ''; form.value.deep_model = '' })
 
 const REPORT_TITLES: Record<string, string> = {
   market_report: '技术面分析',
@@ -64,6 +82,12 @@ async function loadSession() {
   try {
     const h = await api.history()
     history.value = h.items || []
+  } catch (e) { /* 忽略 */ }
+  try {
+    // 已启用 Key 配置库时，表单直接跟着 active profile 的 provider 走
+    const p = await api.profiles()
+    const act = (p.items || []).find((i: any) => i.active)
+    if (act && act.provider) form.value.provider = act.provider
   } catch (e) { /* 忽略 */ }
 }
 
@@ -191,23 +215,24 @@ onUnmounted(stopPolling)
             <el-option label="DeepSeek" value="deepseek" />
             <el-option label="OpenAI" value="openai" />
             <el-option label="阿里通义" value="qwen" />
+            <el-option label="阶跃星辰 StepFun" value="stepfun" />
           </el-select>
         </el-form-item>
         <el-form-item label="API Key">
           <el-input v-model="form.api_key" type="password" show-password placeholder="sk-..." style="width: 320px" />
         </el-form-item>
         <el-form-item label="快速模型">
-          <el-input v-model="form.quick_model" placeholder="默认 glm-4-flash" style="width: 170px" />
+          <el-input v-model="form.quick_model" :placeholder="quickHint" style="width: 170px" />
         </el-form-item>
         <el-form-item label="深度模型">
-          <el-input v-model="form.deep_model" placeholder="默认 glm-4-plus" style="width: 170px" />
+          <el-input v-model="form.deep_model" :placeholder="deepHint" style="width: 170px" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="savingCfg" @click="saveConfig">保存配置</el-button>
           <el-button text @click="router.push('/settings')">Key 配置库</el-button>
         </el-form-item>
       </el-form>
-      <div class="sf-muted">智谱 key 可在 open.bigmodel.cn 免费申请，glm-4-flash 免费额度即可跑通全流程。</div>
+      <div class="sf-muted">{{ providerHint }}</div>
     </div>
 
     <div class="sf-card">

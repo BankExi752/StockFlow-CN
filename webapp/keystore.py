@@ -144,6 +144,7 @@ def list_profiles() -> dict:
             "name": p.get("name"),
             "base_url": p.get("base_url"),
             "model": p.get("model"),
+            "provider": p.get("provider") or "glm",
             "created_at": p.get("created_at"),
             "key_mask": mask(_safe_decrypt(p.get("key_enc", ""))),
             "active": p.get("id") == active,
@@ -168,6 +169,7 @@ def get_active_profile() -> Optional[dict]:
             if isinstance(p, dict) and p.get("id") == active_id:
                 try:
                     out = {k: p.get(k) for k in ("id", "name", "base_url", "model")}
+                    out["provider"] = p.get("provider") or "glm"
                     out["api_key"] = decrypt_key(p.get("key_enc", ""))
                     return out
                 except Exception as e:
@@ -177,7 +179,7 @@ def get_active_profile() -> Optional[dict]:
 
 
 def add_profile(name: str, base_url: Optional[str], api_key: str,
-                model: Optional[str]) -> dict:
+                model: Optional[str], provider: str = "glm") -> dict:
     """新增 profile（name 去重、上限 MAX_PROFILES、key 必须 DPAPI 加密成功）。
     返回安全结构（key_mask，无 raw key）。"""
     name = (name or "").strip()
@@ -197,6 +199,7 @@ def add_profile(name: str, base_url: Optional[str], api_key: str,
         store["profiles"].append({
             "id": pid, "name": name, "base_url": base_url,
             "key_enc": key_enc, "model": model,
+            "provider": (provider or "glm").strip().lower(),
             "created_at": datetime.now().isoformat(timespec="seconds"),
         })
         _save_unlocked(store)
@@ -225,6 +228,7 @@ def activate_profile(pid: str) -> Optional[dict]:
         for p in store["profiles"]:
             if isinstance(p, dict) and p.get("id") == pid:
                 out = {k: p.get(k) for k in ("id", "name", "base_url", "model")}
+                out["provider"] = p.get("provider") or "glm"
                 out["api_key"] = decrypt_key(p.get("key_enc", ""))
                 store["active_id"] = pid
                 _save_unlocked(store)

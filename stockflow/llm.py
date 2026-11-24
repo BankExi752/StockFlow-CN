@@ -9,16 +9,27 @@ from typing import Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from stockflow.config import PROVIDER_ENV
+from stockflow.config import PROVIDER_DEFAULT_MODELS, PROVIDER_ENV
 
 
 class LLMConfigError(RuntimeError):
     """LLM 配置缺失（通常是 API key 未设置）。"""
 
 
+_PROVIDER_HINT = {
+    "glm": "智谱 key 可在 https://open.bigmodel.cn 免费申请",
+    "deepseek": "DeepSeek key: https://platform.deepseek.com",
+    "openai": "OpenAI key: https://platform.openai.com",
+    "qwen": "通义 key: https://bailian.console.aliyun.com",
+    "stepfun": "阶跃星辰 key: https://platform.stepfun.com",
+}
+
+
 def _resolve_provider(provider: str) -> str:
     p = (provider or "glm").strip().lower()
-    aliases = {"zhipu": "glm", "智谱": "glm", "dashscope": "qwen", "alibaba": "qwen"}
+    aliases = {"zhipu": "glm", "智谱": "glm", "dashscope": "qwen", "alibaba": "qwen",
+               "step": "stepfun", "stepfun": "stepfun", "阶跃": "stepfun",
+               "阶跃星辰": "stepfun", "step-5": "stepfun"}
     return aliases.get(p, p)
 
 
@@ -47,13 +58,27 @@ def create_llm(provider: str = "glm",
     api_key = api_key or config.get("api_key") or os.environ.get(env_var, "")
     if not api_key:
         raise LLMConfigError(
-            f"未设置环境变量 {env_var}。请在项目根目录创建 .env 文件写入 {env_var}=你的API密钥"
-            f"（智谱 API key 可在 https://open.bigmodel.cn 免费申请）")
+            f"未设置环境变量 {env_var}。请在项目根目录的 .env 里写入 {env_var}=你的 API 密钥"
+            f"（{_PROVIDER_HINT.get(p, '')}）")
 
-    base_url = base_url or config.get("backend_url") or default_base
+    # base_url：显式参数 > config 覆盖（仅当不是智谱默认值）> 当前 provider 的默认端点
+    cfg_base = (config.get("backend_url") or "").rstrip("/")
+    glm_base = "https://open.bigmodel.cn/api/paas/v4"
+    cfg_provider = (config.get("llm_provider") or "glm").strip().lower()
+    if not base_url:
+        # 只有「当前 provider 就是这个环境配置的目标」时才用 cfg 里的 base_url，
+        # 否则 .env 里配了 stepfun 端点会把 glm 请求也带偏。
+        overridden = cfg_base and cfg_base != glm_base and cfg_provider == p
+        base_url = cfg_base if overridden else default_base
+
+    # 模型：显式参数 > config 覆盖 > 当前 provider 的默认档位
+    defaults = PROVIDER_DEFAULT_MODELS.get(p, ("glm-4-flash", "glm-4-plus"))
+    tier_idx = 0 if tier == "quick" else 1
     if model is None:
-        model = config.get("quick_think_llm" if tier == "quick" else "deep_think_llm",
-                           "glm-4-flash" if tier == "quick" else "glm-4-plus")
+        cfg_model = config.get("quick_think_llm" if tier == "quick" else "deep_think_llm")
+        # config 里的 quick/deep 模型只对「它自己声明的 provider」生效：
+        # 否则 .env 给 stepfun 配的模型名会串到 glm 请求上。
+        model = cfg_model if (cfg_provider == p and cfg_model) else defaults[tier_idx]
 
     # 温度分层：裁决点（deep）低温度保稳定，分析/辩手（quick）较高温度保多样性
     if tier == "deep":

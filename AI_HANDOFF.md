@@ -8,7 +8,7 @@
 
 流水线：4 个分析师（技术面/基本面/新闻/情绪，带 AKShare/腾讯工具）→ 多空研究员辩论（N 轮）→ 研究经理裁决 → 交易员出交易方案 → 激进/保守/中性三方风险辩论 → 风险经理最终裁决 → 结构化 JSON 决策（`{action, target_price, confidence, risk_score, reasoning}`）。
 
-技术栈：Python ≥3.10、LangGraph 状态图、Quick/Deep 双模型（默认智谱 GLM，OpenAI 兼容协议）、AKShare + 腾讯双数据源、diskcache 本地缓存；Web 层 FastAPI + Vue3 工作台。详见 `README.md`、`webapp/README.md`、`PLAN.md`。
+技术栈：Python ≥3.10、LangGraph 状态图、Quick/Deep 双模型（OpenAI 兼容：glm / stepfun / deepseek / openai / qwen）、AKShare + 腾讯双数据源、diskcache 本地缓存；Web 层 FastAPI + Vue3 工作台。详见 `README.md`、`webapp/README.md`、`PLAN.md`。
 
 ## 二、目录结构
 
@@ -70,6 +70,7 @@ cd frontend; npm install; npm run dev
 ## 六、已知问题 / 待办（2026-11-25 更新）
 
 已修复：
+- 新增阶跃星辰 StepFun provider（`step-5-preview` / `step-3.5-flash`），Key 配置库支持按 profile 存 provider
 - `requirements.txt` 补 fastapi/uvicorn/requests/numpy/curl_cffi，`pyproject.toml` 同步并升到 0.2.1
 - akshare 1.18/1.20 日线接口改名双兼容（`stock_zh_a_hist` / `stock_zh_a_hist_em`），5 个失败测试全部转绿
 - `_TokenScrub` 日志过滤器不再把 int 参数 str()，消除每请求 `TypeError: %d format` 刷屏

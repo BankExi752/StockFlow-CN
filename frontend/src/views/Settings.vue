@@ -7,7 +7,7 @@ import { api } from '../api'
 const profiles = ref<any[]>([])
 const activeId = ref<string | null>(null)
 const loading = ref(false)
-const form = ref({ name: '', api_key: '', model: '', base_url: '' })
+const form = ref({ name: '', api_key: '', model: '', base_url: '', provider: 'glm' })
 const adding = ref(false)
 const session = ref<any>(null)
 
@@ -39,12 +39,12 @@ async function add() {
   if (!form.value.api_key.trim()) return ElMessage.warning('请填写 API Key')
   adding.value = true
   try {
-    const body: any = { name: form.value.name.trim(), api_key: form.value.api_key.trim() }
+    const body: any = { name: form.value.name.trim(), api_key: form.value.api_key.trim(), provider: form.value.provider }
     if (form.value.model.trim()) body.model = form.value.model.trim()
     if (form.value.base_url.trim()) body.base_url = form.value.base_url.trim()
     await api.addProfile(body)
     ElMessage.success('已保存（DPAPI 加密落盘）')
-    form.value = { name: '', api_key: '', model: '', base_url: '' }
+    form.value = { name: '', api_key: '', model: '', base_url: '', provider: 'glm' }
     load()
   } catch (e: any) {
     ElMessage.error(e.message)
@@ -130,7 +130,8 @@ onMounted(() => { load(); loadPrefs() })
         <el-tag v-if="session?.configured" type="success" size="small">当前会话已配置</el-tag>
       </h4>
       <el-table v-loading="loading" :data="profiles" size="small" empty-text="还没有保存的 key">
-        <el-table-column prop="name" label="名称" min-width="120" />
+        <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column prop="provider" label="提供商" width="100" />
         <el-table-column prop="key_mask" label="Key" width="180" />
         <el-table-column prop="model" label="模型" width="150" />
         <el-table-column prop="base_url" label="Base URL" min-width="180" />
@@ -150,7 +151,14 @@ onMounted(() => { load(); loadPrefs() })
 
       <el-divider />
       <div class="sf-row">
-        <el-input v-model="form.name" placeholder="名称，如 智谱主号" style="width: 170px" />
+        <el-select v-model="form.provider" style="width: 150px">
+          <el-option label="智谱 GLM" value="glm" />
+          <el-option label="DeepSeek" value="deepseek" />
+          <el-option label="OpenAI" value="openai" />
+          <el-option label="阿里通义" value="qwen" />
+          <el-option label="阶跃星辰" value="stepfun" />
+        </el-select>
+        <el-input v-model="form.name" placeholder="名称，如 阶跃主号" style="width: 160px" />
         <el-input v-model="form.api_key" type="password" show-password placeholder="API Key" style="width: 240px" />
         <el-input v-model="form.model" placeholder="模型（可选，如 glm-4-flash）" style="width: 200px" />
         <el-input v-model="form.base_url" placeholder="Base URL（可选，https）" style="width: 240px" />

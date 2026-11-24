@@ -13,6 +13,9 @@ MongoDB 持久化（会话/历史/自选/模拟盘重启不丢）：
 import glob
 import logging
 import os
+
+from dotenv import load_dotenv   # .env 对 Web 同样生效（SF_* 开关、可选默认 key）
+load_dotenv()
 import subprocess
 import sys
 import time

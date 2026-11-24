@@ -86,6 +86,31 @@ npm run dev     # http://127.0.0.1:5173，/api 代理到 8823
 npm run build   # 产物写到 webapp/static/dist/
 ```
 
+## 模型提供商
+
+全部走 OpenAI 兼容协议，`provider` 决定端点与默认模型：
+
+| provider | 环境变量 | 默认 base_url | 默认 quick / deep |
+|---|---|---|---|
+| `glm`（默认） | `ZHIPU_API_KEY` | `https://open.bigmodel.cn/api/paas/v4/` | `glm-4-flash` / `glm-4-plus` |
+| `stepfun` | `STEPFUN_API_KEY` | `https://api.stepfun.com/v1` | `step-3.5-flash` / `step-5-preview` |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com/v1` | `deepseek-chat` / `deepseek-reasoner` |
+| `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1` | `gpt-4o-mini` / `gpt-4o` |
+| `qwen` | `DASHSCOPE_API_KEY` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` / `qwen-max` |
+
+阶跃星辰示例（`.env`）：
+
+```ini
+STEPFUN_API_KEY=你的key
+STOCKFLOW_LLM_PROVIDER=stepfun
+STOCKFLOW_QUICK_MODEL=step-3.5-flash
+STOCKFLOW_DEEP_MODEL=step-5-preview
+STOCKFLOW_BACKEND_URL=https://api.stepfun.com/v1
+# 走 Step Plan 额度时改为 https://api.stepfun.com/step_plan/v1
+```
+
+Web 端不用改 `.env`：在「智能分析 → 配置 AI 引擎」或「设置 → API Key 配置库」里选提供商、填 key 即可；
+Key 配置库里的每条记录都带 `provider`，切换时自动带上对应端点与默认模型。
 ## 架构
 
 ```
@@ -116,7 +141,7 @@ npm run build   # 产物写到 webapp/static/dist/
 | 编排 | LangGraph StateGraph | 相同 |
 | 节点模式 | 闭包工厂 `create_xxx(llm)` | 相同 |
 | 辩论机制 | 共享 history + count 路由 | 相同 |
-| quick/deep 双模型 | 多 provider | glm / openai / deepseek / qwen（OpenAI 兼容） |
+| quick/deep 双模型 | 多 provider | glm / openai / deepseek / qwen / stepfun（OpenAI 兼容） |
 | 数据源 | AKShare/Tushare/BaoStock/美股 | AKShare + 腾讯（双源容灾） |
 | 界面 | FastAPI + Vue + CLI | FastAPI + Vue3 工作台 + 旧单页 + CLI |
 | 缓存 | Mongo/Redis/文件三层 | diskcache 单层 TTL |

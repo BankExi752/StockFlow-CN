@@ -72,6 +72,19 @@ PROVIDER_ENV = {
     "openai": ("OPENAI_API_KEY", "https://api.openai.com/v1"),
     "deepseek": ("DEEPSEEK_API_KEY", "https://api.deepseek.com/v1"),
     "qwen": ("DASHSCOPE_API_KEY", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+    # 阶跃星辰 StepFun（step-5-preview 等，OpenAI 兼容）。
+    # 走 Step Plan 额度时把 base_url 换成 https://api.stepfun.com/step_plan/v1
+    "stepfun": ("STEPFUN_API_KEY", "https://api.stepfun.com/v1"),
+}
+
+# 提供商 → (快速档默认模型, 深度档默认模型)
+# 注意：必须按 provider 区分，否则 stepfun 会拿到 glm-4-flash 这种不存在的模型名。
+PROVIDER_DEFAULT_MODELS = {
+    "glm": ("glm-4-flash", "glm-4-plus"),
+    "openai": ("gpt-4o-mini", "gpt-4o"),
+    "deepseek": ("deepseek-chat", "deepseek-reasoner"),
+    "qwen": ("qwen-plus", "qwen-max"),
+    "stepfun": ("step-3.5-flash", "step-5-preview"),
 }
 
 

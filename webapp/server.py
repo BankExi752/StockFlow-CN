@@ -380,6 +380,8 @@ def _run_analysis(task_id: str, token: str, ticker: str, trade_date: Optional[st
             import datetime as dt
 
             config = build_config(research_depth=depth if depth and 1 <= depth <= 5 else 3)
+            # 让模型/base_url 解析跟随本次会话选定的 provider（否则会被服务器 .env 串味）
+            config["llm_provider"] = llm_cfg["provider"]
             # 分析师团队选择（前端 4 卡片：market/fundamentals/news/social）
             if analysts:
                 valid_keys = {"market", "fundamentals", "news", "social"}
@@ -496,8 +498,9 @@ def _restore_llm_from_keystore(session: Optional[dict]) -> None:
 
 def _llm_from_profile(prof: dict) -> dict:
     """profile（keystore 结构）→ 会话 llm dict（与 llm-config 赋值路径同构）。
-    provider 仍走默认 glm（配置库不区分 provider；base_url 为空则 None 走默认）。"""
-    return {"provider": "glm", "api_key": prof["api_key"],
+    provider 取 profile 里存的（老数据无该字段时回落 glm）；base_url 为空则走 provider 默认端点。"""
+    return {"provider": (prof.get("provider") or "glm").strip().lower(),
+            "api_key": prof["api_key"],
             "quick_model": prof.get("model") or None,
             "deep_model": None, "base_url": prof.get("base_url") or None}
 
@@ -565,6 +568,7 @@ class LLMProfileBody(BaseModel):
     base_url: Optional[str] = None
     api_key: str
     model: Optional[str] = None
+    provider: Optional[str] = None      # glm / openai / deepseek / qwen / stepfun
 
 
 @app.get("/api/llm-profiles/{token}")
@@ -576,9 +580,14 @@ def llm_profiles_list(token: str):
 @app.post("/api/llm-profiles/{token}")
 def llm_profiles_add(token: str, body: LLMProfileBody):
     _existing_session(token)
+    from stockflow.config import PROVIDER_ENV
+    provider = (body.provider or "glm").strip().lower()
+    if provider not in PROVIDER_ENV:
+        raise HTTPException(400, f"不支持的提供商: {body.provider!r}")
     base_url = _validate_base_url(body.base_url)
     try:
-        out = keystore.add_profile(body.name, base_url, body.api_key, body.model)
+        out = keystore.add_profile(body.name, base_url, body.api_key, body.model,
+                                   provider=provider)
     except ValueError as e:   # name 去重 / 上限 / 空值 → 400
         raise HTTPException(400, _scrub(str(e)))
     except RuntimeError as e:   # DPAPI 加密失败 → 拒绝存储（绝不降级存明文）
