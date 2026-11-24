@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stockflow-cn"
+version = "0.2.1"
+description = "轻量级多智能体 A 股投资分析框架（TradingAgents-CN 简化复刻）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "langgraph>=0.4",
+    "langchain-core>=0.3",
+    "langchain-openai>=0.3",
+    "openai>=1.0",
+    "akshare>=1.18,<1.21",
+    "pandas>=2.0",
+    "numpy>=1.26",
+    "requests>=2.31",
+    "diskcache>=5.6",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+# Web 界面（FastAPI + uvicorn + MongoDB 持久化）
+web = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "pydantic>=2.5",
+    "pymongo>=4.6",
+]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[tool.setuptools.packages.find]
+include = ["stockflow*", "webapp*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
