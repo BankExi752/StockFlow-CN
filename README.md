@@ -174,15 +174,17 @@ stockflow/                    # 核心包：agents / dataflows / graph / llm / c
 webapp/
 ├── main.py                   # 入口：API 路由 + 前端托管（dist 优先，回退旧单页）
 ├── server.py                 # 会话/任务/报告/行情/模拟盘/批量（52 条 API 的主体）
+├── store.py                  # 会话持久化：内置 SQLite（data/stockflow.db），零依赖
+├── storage.py                # 可选的 MongoDB 后端（STOCKFLOW_PERSIST=mongo 时启用）
 ├── library.py / scheduler.py / screen.py / prefs.py / trace.py / ops.py
 └── static/
     ├── index.html            # 旧版单页（CDN React + Babel，无构建）
     └── dist/                 # 新版工作台构建产物（npm run build 生成）
 frontend/                     # 新版前端源码（Vue3 + Vite + Element Plus + ECharts）
-tests/                        # pytest：357 通过 / 2 跳过
+tests/                        # pytest：373 通过 / 2 跳过（跳过的是本机无 mongod 的可选 Mongo 集成用例）
 start.ps1 / start.bat         # 一键启动
 main.py / cli.py / backtest.py
-data/                         # 运行时：reports/ schedule/ library/ llm_keys.json（已 gitignore）
+data/                         # 运行时：stockflow.db（会话库）reports/ schedule/ library/ llm_keys.json（已 gitignore）
 results/                      # 每次分析落盘：decision.json + 各报告 md
 ```
 
@@ -195,7 +197,7 @@ results/                      # 每次分析落盘：decision.json + 各报告 m
 ## 测试
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q     # 357 passed, 2 skipped
+.\.venv\Scripts\python.exe -m pytest -q     # 373 passed, 2 skipped
 ```
 
 测试不消耗 API key、不依赖网络数据源（LLM 与 AKShare 均 mock）。
@@ -205,14 +207,15 @@ results/                      # 每次分析落盘：decision.json + 各报告 m
 | 现象 | 原因 / 处理 |
 |---|---|
 | 打开只看到旧版界面 | 没构建前端：`cd frontend && npm run build`，或删掉 `webapp/static/dist` 让 `start.ps1` 重建 |
-| 重启后历史/自选/模拟盘清空 | 没装 MongoDB，纯内存模式。装好 mongod 后会自动探测（也可用 `STOCKFLOW_MONGOD` 指定路径） |
+| 重启后历史/自选/模拟盘清空 | 默认使用内置 SQLite（`data/stockflow.db`），正常情况下不会丢。只有 `STOCKFLOW_PERSIST=mongo` 且 mongod 连不上才会退回纯内存模式 |
 | 页面能开但分析报“请先配置 LLM API key” | 在「智能分析 → 配置 AI 引擎」或「设置 → API Key 配置库」填 key |
 | 端口被占用 | `.\start.ps1 -Port 8824` |
 | 行情接口 502 | 上游（东财/腾讯/新浪）临时不可用，等 30–60 秒重试 |
 
 ## 版本说明
 
-- **v0.2.1（当前）**：新增 Vue3 Web 工作台（11 个页面）、一键启动脚本、依赖锁定与 akshare 1.18/1.20 双兼容、东财 TLS 兜底、MongoDB 路径探测
+- **v0.2.2（当前）**：会话持久化改为**内置 SQLite**（零依赖开箱即用，重启不丢历史/自选/模拟盘）；启动时从 `data/reports/` 自动找回旧历史；修复「清空会话」误删全局 Key 配置库；空闲会话只卸内存不删库（懒加载恢复）
+- **v0.2.1**：新增 Vue3 Web 工作台（11 个页面）、一键启动脚本、依赖锁定与 akshare 1.18/1.20 双兼容、东财 TLS 兜底、MongoDB 路径探测
 - **v0.2.0**：准确率与稳定性增强（多时间框架、量价背离、结构化裁决、自洽性投票、温度分层、双源容灾）
 - **v0.1.0**：初始版本，复刻 TradingAgents-CN v1.1.0 核心架构
 

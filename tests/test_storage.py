@@ -1,16 +1,13 @@
-"""storage.py（MongoDB 会话持久化）集成 + 降级测试。
+"""MongoDB 持久化后端（webapp/storage.py，STOCKFLOW_PERSIST=mongo 时启用）测试。
 
-真实 mongod：测试自起独立实例（端口 27019 + 临时 dbpath，绝不碰 27017 /
-系统服务），teardown taskkill 树杀并确认端口释放。mongod 缺失的环境自动跳过。
-降级（硬性要求）：mongod 起不来 / 连接失败 → Storage 可构造、方法不抛、
-接口照常 200（TestClient 模拟，沿用 test_quotes_api.py 的离线 mock 风格）。
+默认后端已换成内置 SQLite（见 test_store.py）；本文件只验证可选 Mongo 后端：
+真实 mongod 集成（本机无 mongod 自动跳过）+ 连不上时的降级口径。
 """
 
 import datetime as dt
 import subprocess
 import time
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -155,81 +152,3 @@ def test_degradation_then_recovery():
     assert st.upsert_session("tok", {"llm": None}, seq=1) is False
     assert st.enabled is False
     st.close()
-
-
-# ---------- 降级：后端接口必须照常可用（TestClient + mock，离线） ----------
-def test_api_works_when_storage_unavailable():
-    """storage 连不上 → POST /api/session / watchlist 仍 200（纯内存模式）。"""
-    from fastapi.testclient import TestClient
-    from webapp import server
-
-    dead = storage_mod.Storage(uri="mongodb://127.0.0.1:27099/", timeout_ms=500)
-    dead.connect()   # 必然失败 → enabled=False
-    with patch.object(server.storage, "_default", dead), \
-         patch.object(server.storage, "is_enabled", lambda: dead.enabled), \
-         patch("requests.get", side_effect=IOError("offline")):   # 离线：快照拉不到不影响列表
-        with TestClient(server.app) as client:
-            r = client.post("/api/session")
-            assert r.status_code == 200
-            token = r.json()["token"]
-            r2 = client.post(f"/api/watchlist/{token}", json={"ticker": "600519"})
-            assert r2.status_code == 200 and r2.json()["ok"] is True
-            r3 = client.get(f"/api/watchlist/{token}",
-                            params={"date": "2026-09-10"})
-            assert r3.status_code == 200
-            assert any(w["ticker"] == "600519" for w in r3.json()["items"])
-
-
-def test_api_persists_through_storage_when_enabled():
-    """storage 可用（mock 打桩）→ 写接口在写内存后写穿 storage。"""
-    from fastapi.testclient import TestClient
-    from webapp import server
-
-    class FakeColl:
-        def __init__(self):
-            self.docs = {}
-
-        def replace_one(self, q, doc, upsert=False):
-            assert "llm" not in doc            # 落库前 llm 已剔除（红线在 server 层同样成立）
-            self.docs[q["_id"]] = doc
-
-        def delete_one(self, q):
-            self.docs.pop(q["_id"], None)
-
-    fake = storage_mod.Storage(uri="mongodb://127.0.0.1:27099/", timeout_ms=500)
-    fake._coll = FakeColl()
-    fake.enabled = True
-    with patch.object(server.storage, "_default", fake):
-        with TestClient(server.app) as client:
-            r = client.post("/api/session")
-            token = r.json()["token"]
-            client.post(f"/api/watchlist/{token}", json={"ticker": "600519"})
-            assert token in fake._coll.docs
-            assert fake._coll.docs[token]["watchlist"][0]["ticker"] == "600519"
-            assert "llm" not in fake._coll.docs[token]
-            client.post(f"/api/session/{token}/reset")
-            assert token not in fake._coll.docs
-
-
-def test_gc_deletes_expired_from_storage():
-    """GC 过期会话时同步删库（打桩验证调用）。"""
-    from webapp import server
-
-    deleted = []
-    with patch.object(server.storage, "delete_session",
-                      lambda tok: deleted.append(tok)):
-        # 造一个已过期的会话直接进 _SESSIONS，跑一轮过期清理（复刻 _gc_loop 循环体）
-        old = dt.datetime.now() - dt.timedelta(hours=13)
-        server._SESSIONS["tok-gc"] = {"llm": None, "history": [], "created_at": old,
-                                      "last_active": old}
-        now = dt.datetime.now()
-        with server._LOCK:
-            expired = [t for t, s in server._SESSIONS.items()
-                       if now - s.get("last_active", s["created_at"])
-                       > dt.timedelta(hours=server.SESSION_TTL_HOURS)]
-        for t in expired:
-            server._SESSIONS.pop(t, None)
-            server._USER_LOCKS.pop(t, None)
-            server.storage.delete_session(t)
-        assert "tok-gc" in deleted
-        assert "tok-gc" not in server._SESSIONS

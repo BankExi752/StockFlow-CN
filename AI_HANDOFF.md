@@ -22,7 +22,7 @@
 | `webapp/static/index.html` | 旧版单页（CDN React+Babel），dist 缺失时回退 |
 | `frontend/` | **新版前端源码**：Vue 3 + Vite + TS + Element Plus + ECharts（11 个页面） |
 | `docs/screenshots/` | 界面截图（README 引用） |
-| `tests/` | pytest：357 通过 / 2 跳过 |
+| `tests/` | pytest：373 通过 / 2 跳过 |
 | `backtest.py` | 回测（Mock 模式无需 key / `--live` 真实 LLM） |
 | `joinquant/` | 聚宽 7 策略代写委托的交付物（策略源码、回测截图、指标 txt、summary） |
 | `_archive/TradingAgentsCN-20261022/` | TradingAgentsCN 3.0.0-beta.4 的归档副本（配置模板、文档、课程材料），仅参考，不参与运行 |
@@ -81,7 +81,7 @@ cd frontend; npm install; npm run dev
 
 仍未解决：
 - GitHub 远端 404（见第四节）
-- 本机无 mongod → 纯内存模式，重启丢会话（可接受，装 MongoDB 即自动启用）
+- ~~本机无 mongod → 纯内存模式，重启丢会话~~ **已解决（2026-12-03）**：会话持久化默认改用内置 SQLite（`webapp/store.py` → `data/stockflow.db`），无需 mongod；MongoDB 降级为可选后端（`STOCKFLOW_PERSIST=mongo`）
 - 服务常驻：`serve.ps1` + 启动文件夹 `StockFlow-CN.cmd`（计划任务因权限不足改用兜底方案），日志 `logs/`
 - 模拟盘「决策跟踪 / 准确率 / 即时浮盈」三个接口逐只拉 K 线，慢（8–20s），前端已用按钮手动触发
 - 回测数据（`backtest_*.json`、`pool240_progress.json` 等）是历史产物，仅供对照，不必重新生成

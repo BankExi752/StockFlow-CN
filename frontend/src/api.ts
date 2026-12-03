@@ -122,6 +122,8 @@ export const api = {
   session: () => call('GET', `/api/session/${getToken()}`),
   setLLMConfig: (b: Json) => call('POST', `/api/session/${getToken()}/llm-config`, b),
   resetSession: () => call('POST', `/api/session/${getToken()}/reset`),
+  // 清空后服务端签发新 token：换掉本地 token，老链接彻底作废
+  adoptToken: (t: string) => setToken(t),
   meta: () => raw('GET', '/api/meta'),
 
   // ---------- Key 配置库 ----------

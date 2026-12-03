@@ -77,11 +77,19 @@ async function remove(id: string) {
 
 async function resetSession() {
   try {
-    await ElMessageBox.confirm('清空当前会话（key、历史、自选、模拟账户）？此操作不可撤销。', '危险操作', { type: 'warning' })
+    await ElMessageBox.confirm('清空当前会话（历史、自选、模拟账户）？此操作不可撤销。Key 配置库不受影响。', '危险操作', { type: 'warning' })
   } catch (e) { return }
   try {
-    await api.resetSession()
+    const r = await api.resetSession()
+    // 服务端清空后签发新 token：换用新链接，老链接彻底作废
+    const fresh = r && r.token ? r.token : ''
     localStorage.removeItem('sf_token')
+    if (fresh) {
+      localStorage.setItem('sf_token', fresh)
+      const base = location.pathname
+      location.replace(`${base}?token=${fresh}#/settings`)
+      return
+    }
     ElMessage.success('已清空，即将刷新')
     setTimeout(() => location.reload(), 600)
   } catch (e: any) {
@@ -200,7 +208,7 @@ onMounted(() => { load(); loadPrefs() })
       </div>
       <el-button type="danger" plain @click="resetSession">清空当前会话</el-button>
       <div class="sf-muted" style="margin-top: 8px">
-        会话保存在服务器内存（MongoDB 可用时持久化历史/自选/模拟盘，key 永不落盘）。空闲 12 小时后过期。
+        会话与历史保存在服务器内置数据库（data/stockflow.db），重启不丢；Key 只以 DPAPI 密文存在配置库，不入库。
       </div>
     </div>
   </div>

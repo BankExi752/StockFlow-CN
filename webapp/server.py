@@ -42,8 +42,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from stockflow.config import build_config
-from webapp import storage   # MongoDB 持久化（fail-safe：不可用时纯内存模式）
-from webapp import keystore   # API Key 配置库（DPAPI 加密落盘，绝不进 Mongo/日志）
+# 会话持久化后端（fail-safe：连不上就纯内存模式）：
+#   默认 = webapp/store.py（内置 SQLite，零外部依赖，任何机器开箱即用）；
+#   设环境变量 STOCKFLOW_PERSIST=mongo 且本机有 mongod 时改用旧版 MongoDB 后端。
+#   两条路径的 Storage 接口一致（upsert_session / load_session / …），调用点无感。
+from webapp import storage_backend as storage
+from webapp import keystore   # API Key 配置库（DPAPI 加密落盘，绝不进库/日志）
 
 app = FastAPI(title="StockFlow-CN Web", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
@@ -277,20 +281,47 @@ def _get_session(token: str, create: bool = False) -> Optional[dict]:
 
     P0 修复：会话 token 只由服务端 POST /api/session 用 secrets 签发（192bit），
     不再由前端 Math.random 生成（可反推）。
+
+    懒加载：内存热缓存里没有（进程刚重启 / GC 已卸下）→ 从库（storage）捞回；
+    库里有就恢复历史/自选/模拟盘，并用 keystore 里的 active key 回填 llm，
+    用户拿老链接一打开就是原样。
     """
     with _LOCK:
         s = _SESSIONS.get(token)
+    if s is None and not create:
+        s = _load_session_from_store(token)
+    with _LOCK:
         if s is None and create:
             s = {"llm": None, "history": [], "created_at": datetime.now(),
                  "last_active": datetime.now()}
+            _SESSIONS[token] = s
+        elif s is not None and token not in _SESSIONS:
             _SESSIONS[token] = s
         if s is not None:
             s["last_active"] = datetime.now()
         return s
 
 
+def _load_session_from_store(token: str) -> Optional[dict]:
+    """从库读单个会话（懒加载）。库里没有 / 未启用 → None。永不抛。"""
+    try:
+        if not storage.is_enabled():
+            return None
+        # 走模块门面读（而不是同模块函数名）：门面绑定的是替换后的默认实例，
+        # 测试/调试换库时此处立即生效
+        return storage.load_session(token)
+    except Exception as e:   # 库坏了也不能让请求 500，按不存在处理
+        logging.getLogger("stockflow").warning(
+            "会话懒加载失败: %s", _scrub(str(e)))
+        return None
+
+
 def _gc_loop():
-    """后台清理：过期会话 + 已完结任务（防内存泄漏/内存 DoS）。"""
+    """后台清理：过期会话 + 已完结任务（防内存泄漏/内存 DoS）。
+
+    过期会话**只**从内存热缓存里卸载，**绝不删库**：库（data/stockflow.db）是
+    用户历史决策的长期存档，会话再次被访问时由 _get_session 从库里懒加载回来。
+    """
     while True:
         time.sleep(600)
         now = datetime.now()
@@ -301,7 +332,6 @@ def _gc_loop():
             for t in expired_sess:
                 _SESSIONS.pop(t, None)
                 _USER_LOCKS.pop(t, None)
-                storage.delete_session(t)   # 同步删库（失败仅记日志）
             expired_tasks = [k for k, v in _TASKS.items()
                              if v["status"] in ("done", "failed")
                              and now - datetime.fromisoformat(v["created_at"])
@@ -1137,14 +1167,24 @@ def limit_up():
 
 @app.post("/api/session/{token}/reset")
 def reset_session(token: str):
-    """手动清空会话（key + 历史 + 自选 + 模拟账户）。"""
+    """清空**本会话**及其库存档（历史 + 自选 + 模拟账户），并解除本会话的 key。
+
+    注意：不动全局 Key 配置库（data/llm_keys.json）——它不归属任何一个会话，
+    以前按 token 删全局库会把所有 key 一起删掉（见 AUDIT 修复项）。
+    清空后服务端签发一个新 token 返回，前端换用新链接，老 token 彻底作废。
+    """
     with _LOCK:
         _SESSIONS.pop(token, None)
         for tid in [t for t, v in _TASKS.items() if v["token"] == token]:
             _TASKS.pop(tid, None)
         _USER_LOCKS.pop(token, None)
     storage.delete_session(token)   # 库里也删（失败仅记日志）
-    return {"ok": True}
+    new_token = secrets.token_urlsafe(24)
+    _get_session(new_token, create=True)
+    with _LOCK:
+        _restore_llm_from_keystore(_SESSIONS.get(new_token))
+        _persist(new_token, _SESSIONS.get(new_token))
+    return {"ok": True, "token": new_token}
 
 
 # ---------- 个股详情页（A5：K线 + 新闻 + 一键分析入口） ----------
