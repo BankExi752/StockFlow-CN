@@ -74,7 +74,7 @@ Vue 3 + Vite + TypeScript + Element Plus + ECharts，构建产物由 FastAPI 直
 | 模拟盘 | 账户/持仓/委托、市价下单（含佣金印花税过户费）、决策胜率、准确率分层、即时浮盈 | `/api/paper` |
 | 选股器 | 行业/市值/PE 筛选 + 8 种排序 | `/api/screen` |
 | 定时任务 | 新建/编辑/删除、立即跑、运行历史 | `/api/schedule` |
-| 资料库 | 分类树 + 全文搜索 + Markdown 阅读（`data/library`） | `/api/library` |
+| 资料库 | 分类树 + 全文搜索 + Markdown 阅读 + 新建/编辑/删除（`data/library`，写接口需 token） | `/api/library` |
 | 设置 | Key 配置库（DPAPI 加密）、交易费率、清空会话 | `/api/llm-profiles` `/api/prefs` |
 | 运维 | 行情缓存统计/清理、日志查看（关键词/级别/尾部） | `/api/cache` `/api/logs` |
 

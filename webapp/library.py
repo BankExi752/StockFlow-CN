@@ -1,7 +1,8 @@
-"""课程/资料库只读后端：把 data/library 下的 markdown 资料当原生内容库对外提供。
+"""课程/资料库后端：把 data/library 下的 markdown 资料当原生内容库对外提供。
 
 设计原则：
-- 只读：只扫描目录 + 返回文本，绝不写盘、绝不做任何网络请求（与行情/分析链路完全解耦）
+- 读为主：扫描目录 + 返回文本，不做任何网络请求（与行情/分析链路完全解耦）；
+  写只发生在 POST/DELETE 两个显式接口，且必须带有效会话 token
 - 安全：slug → 文件 的白名单映射在进程内构建，用户输入永不拼进文件路径；
         遍历只从固定的 courses/ docs/ 两棵子树向下走，且一律 follow_symlinks=False，
         符号链接文件直接跳过 —— 软链外指也读不到库目录以外的东西
@@ -12,8 +13,10 @@
         （见 data/library/README.md）
 
 路由（路由函数自带 /api 前缀，与 webapp/server.py 风格一致）：
-  GET /api/library        → 列表；?q=关键词 同时匹配标题与正文（支持中文）
-  GET /api/library/{slug} → 单篇 markdown 正文；找不到 404 {"detail": "资料不存在"}
+  GET    /api/library        → 列表；?q=关键词 同时匹配标题与正文（支持中文）
+  GET    /api/library/{slug} → 单篇 markdown 正文；找不到 404 {"detail": "资料不存在"}
+  POST   /api/library?token= → 新增/编辑（body: title/content/category/slug?）
+  DELETE /api/library/{slug}?token= → 删除
 
 接线方式（由 server.py 一侧负责，本模块不改动他人文件）：
   from webapp import library
@@ -31,6 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 logger = logging.getLogger("stockflow")
 
@@ -222,12 +226,134 @@ def reset_cache(root: Optional[str] = None) -> None:
             _CACHE.clear()
 
 
+
+# ---------- 写接口（新增 / 编辑 / 删除） ----------
+
+_MAX_CONTENT_BYTES = 512 * 1024
+_CATEGORY_RE = re.compile(r"^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5\- ]{0,39}$")
+
+
+class DocBody(BaseModel):
+    title: str
+    content: str
+    category: str = "docs"
+    slug: Optional[str] = None      # 传了就是编辑（按 slug 白名单定位原文件）
+
+
+def _safe_category(category: str) -> str:
+    """分类 → 安全相对目录：最多 4 级，只允许中英文/数字/下划线/短横线/空格，首级归入 courses|docs。"""
+    raw = (category or "docs").replace("\\", "/")
+    parts = [p.strip() for p in raw.split("/") if p.strip()]
+    if not parts:
+        parts = ["docs"]
+    if len(parts) > 4:
+        raise ValueError("分类层级过深（最多 4 级）")
+    for seg in parts:
+        if not _CATEGORY_RE.match(seg):
+            raise ValueError(f"非法分类名: {seg!r}（只允许中英文、数字、下划线、短横线、空格）")
+    if parts[0] not in _SCAN_DIRS:
+        parts.insert(0, "docs")
+    return "/".join(parts)
+
+
+def _slugify(title: str) -> str:
+    s = re.sub(r"[\s/\\:*?\"<>|]+", "-", (title or "").strip()).strip("-")
+    s = re.sub(r"-{2,}", "-", s)
+    return (s or ("doc-" + datetime.now().strftime("%Y%m%d%H%M%S")))[:60]
+
+
+def _unique_path(directory: Path, slug: str) -> Path:
+    p = directory / f"{slug}.md"
+    n = 2
+    while p.exists():
+        p = directory / f"{slug}-{n}.md"
+        n += 1
+    return p
+
+
+def save_document(title: str, content: str, category: str = "docs",
+                  slug: Optional[str] = None, root: Optional[str] = None) -> Dict[str, Any]:
+    """新增或编辑一篇资料。slug 存在 → 覆盖原文件；否则按 分类+标题 新建。"""
+    title = (title or "").strip()
+    content = content or ""
+    if not title:
+        raise ValueError("标题不能为空")
+    if len(title) > 120:
+        raise ValueError("标题不能超过 120 字")
+    if len(content.encode("utf-8")) > _MAX_CONTENT_BYTES:
+        raise ValueError("内容超过 512KB 上限")
+
+    root_p = _library_root(root)
+    root_p.mkdir(parents=True, exist_ok=True)
+
+    if slug:
+        entry = next((e for e in _get_index(root_p) if e["slug"] == slug), None)
+        if entry is None:
+            raise KeyError(slug)
+        path = Path(entry["_path"])
+    else:
+        cat = _safe_category(category)
+        path = _unique_path(root_p / cat, _slugify(title))
+
+    resolved = path.resolve()
+    if root_p.resolve() not in resolved.parents or resolved.suffix.lower() != ".md":
+        raise ValueError("非法目标路径")
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    resolved.write_text(content, encoding="utf-8")
+    reset_cache(root_p)
+
+    for e in _get_index(root_p):
+        if Path(e["_path"]).resolve() == resolved:
+            return {"ok": True, "slug": e["slug"], "title": e["title"],
+                    "category": e["category"]}
+    return {"ok": True, "slug": _slugify(title), "title": title, "category": category}
+
+
+def delete_document(slug: str, root: Optional[str] = None) -> bool:
+    """按 slug 白名单删文件；越界/不存在一律 False。"""
+    root_p = _library_root(root)
+    entry = next((e for e in _get_index(root_p) if e["slug"] == slug), None)
+    if entry is None:
+        return False
+    p = Path(entry["_path"]).resolve()
+    if root_p.resolve() not in p.parents:
+        return False
+    p.unlink()
+    reset_cache(root_p)
+    return True
+
+
+def _require_token(token: str) -> None:
+    """写操作必须带有效会话 token（资料库读接口保持公开）。"""
+    from webapp import server
+    server._existing_session(token)
 # ---------- 路由 ----------
 
 @router.get("/api/library")
 def api_library_list(q: str = ""):
     """资料库列表；?q= 关键词搜索（匹配标题与正文）。"""
     return list_library(q)
+
+
+@router.post("/api/library")
+def api_library_save(body: DocBody, token: str = ""):
+    """新增/编辑资料：title + content 必填，category 默认 docs；带 slug 即编辑。"""
+    _require_token(token)
+    try:
+        return save_document(body.title, body.content, body.category, body.slug)
+    except KeyError:
+        raise HTTPException(404, _NOT_FOUND)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/api/library/{slug:path}")
+def api_library_delete(slug: str, token: str = ""):
+    """删除资料；slug 不在白名单 → 404（与读接口同一契约文案）。"""
+    _require_token(token)
+    if not delete_document(slug):
+        raise HTTPException(404, _NOT_FOUND)
+    return {"ok": True}
 
 
 @router.get("/api/library/{slug:path}")

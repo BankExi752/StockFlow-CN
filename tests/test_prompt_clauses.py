@@ -111,7 +111,7 @@ def test_extract_decision_anchor_still_parses():
     assert d["target_price"] == pytest.approx(45.6)
     assert d["confidence"] == pytest.approx(0.78)      # 仍是 0-1，不是 0-100
     assert d["risk_score"] == pytest.approx(0.35)
-    assert position_size(d).startswith("标准仓位")      # 0.78 → 标准档，没被钳成重仓
+    assert "未经校准" in position_size(d)  # 自报分数不直接映射仓位
 
 
 def test_extract_decision_survives_degraded_report():

@@ -299,7 +299,7 @@ onUnmounted(stopPolling)
           </div>
         </div>
         <div class="sf-index">
-          <div class="name">置信度</div>
+          <div class="name">AI 自评信心（非胜率）</div>
           <div class="price">{{ fmtPct((decision.confidence || 0) * 100, 0) }}</div>
           <el-progress :percentage="Math.round((decision.confidence || 0) * 100)" :show-text="false" :stroke-width="6" />
         </div>
@@ -309,15 +309,21 @@ onUnmounted(stopPolling)
           <el-progress :percentage="Math.round((decision.risk_score || 0) * 100)" :show-text="false" :stroke-width="6" color="#f0433f" />
         </div>
         <div class="sf-index">
-          <div class="name">投票一致率</div>
+          <div class="name">投票支持率（有效票 / 尝试票）</div>
           <div class="price">{{ decision.agreement == null ? '-' : fmtPct(decision.agreement * 100, 0) }}</div>
           <el-progress v-if="decision.agreement != null" :percentage="Math.round(decision.agreement * 100)" :show-text="false" :stroke-width="6" color="#6366f1" />
+          <div class="sf-muted">{{ decision.valid_samples ?? '-' }} / {{ decision.attempted_samples ?? '-' }} 票</div>
         </div>
       </div>
       <div class="sf-row" style="margin-bottom: 8px">
         <el-tag v-if="decision.target_price" type="info">目标价 {{ decision.target_price }}</el-tag>
         <el-tag v-if="decision.suggested_position" type="info">{{ decision.suggested_position }}</el-tag>
         <el-tag v-if="decision.low_confidence_flag" type="warning">低置信度信号</el-tag>
+        <el-tag v-if="decision.decision_uncertain" type="warning">决策不确定：部分投票样本无效</el-tag>
+        <el-tag v-if="decision.trend_guard_status === 'unavailable'" type="info">趋势保护检查不可用</el-tag>
+        <span v-if="decision.attempted_samples != null" class="sf-muted">
+          尝试 {{ decision.attempted_samples }} · 有效 {{ decision.valid_samples ?? 0 }} · 失败 {{ decision.failed_samples ?? 0 }} · 降级 {{ decision.degraded_samples ?? 0 }}
+        </span>
       </div>
       <div class="sf-md">{{ decision.reasoning }}</div>
     </div>

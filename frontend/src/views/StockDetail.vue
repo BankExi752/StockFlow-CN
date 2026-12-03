@@ -188,13 +188,14 @@ onMounted(load)
       </div>
       <div class="sf-card">
         <h4>
-          <span>规则信号回测 <span class="sf-muted">（MA/MACD/RSI，5 日 ±1%）</span></span>
+          <span>规则策略回测 <span class="sf-muted">（MA/MACD/RSI 规则评分，非 AI 决策；5 日 ±1%）</span></span>
           <el-button size="small" @click="runBacktest">运行回测</el-button>
         </h4>
         <div v-if="backtest && backtest.ok">
+          <el-alert type="warning" :closable="false" title="历史规则回测结果仅描述历史样本表现，不是预测或未来收益保证；此回测不使用 AI 决策。" style="margin-bottom: 10px" />
           <div class="sf-row" style="margin-bottom: 10px">
-            <el-tag type="info">信号 {{ backtest.stats?.n_judged ?? 0 }} 次</el-tag>
-            <el-tag type="danger">胜率 {{ fmtPct(backtest.stats?.win_rate_pct) }}</el-tag>
+            <el-tag type="info">规则评分信号 {{ backtest.stats?.n_judged ?? 0 }} 次</el-tag>
+            <el-tag type="danger">历史信号命中率 {{ fmtPct(backtest.stats?.win_rate_pct) }}</el-tag>
             <el-tag type="warning">平均 5 日 {{ fmtPct(backtest.stats?.avg_ret_5d_pct) }}</el-tag>
             <el-tag>策略 {{ fmtPct(backtest.strategy_ret_pct) }} / 基准 {{ fmtPct(backtest.benchmark_ret_pct) }}</el-tag>
           </div>

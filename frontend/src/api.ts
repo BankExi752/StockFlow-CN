@@ -189,6 +189,9 @@ export const api = {
   // ---------- 资料库（免 token） ----------
   library: (kw = '') => raw('GET', `/api/library${q({ q: kw })}`),
   doc: (slug: string) => raw('GET', `/api/library/${slug.split('/').map(encodeURIComponent).join('/')}`),
+  saveDoc: (b: Json) => call('POST', `/api/library${q({ token: getToken() })}`, b),
+  deleteDoc: (slug: string) =>
+    call('DELETE', `/api/library/${slug.split('/').map(encodeURIComponent).join('/')}${q({ token: getToken() })}`),
 
   // ---------- 偏好 ----------
   prefs: () => call('GET', `/api/prefs${q({ token: getToken() })}`),

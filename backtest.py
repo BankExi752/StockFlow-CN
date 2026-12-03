@@ -8,8 +8,9 @@
 
 方法说明（防前视偏差）：
   - 行情数据按 decision_date 截止拉取（腾讯源验证可复原历史任意时点）
-  - 评估窗口：决策后 5/20 个交易日的实际涨跌（T+1 买入假设）
-  - 方向判定：买入 且 5日涨幅 > +1% → 命中；卖出 且 5日跌幅 < -1% → 命中；
+  - 评估窗口：决策后第 1/5/20 个交易日收盘，相对 T+1 开盘入场收益
+  - 方向判定：买入 且 5日收益 > +1% → 命中；卖出 且 5日收益 < -1% → 命中；
+  - Mock 为规则决策替身，不是 AI 绩效；baseline 为含示例成本的非重叠多头组合
               持有 → 中性，不计入方向准确率（但计入收益基准）
 """
 
@@ -62,23 +63,17 @@ def load_history(ticker: str, end_date: str, lookback_days: int = 400,
 
 
 def forward_returns(rows: list, decision_date: str) -> dict:
-    """决策日后 1/5/20 个交易日的真实涨跌幅（以决策日收盘为基准，T+1 成交假设近似）。"""
+    """T+1 open entry to horizon close; horizons count trading sessions after decision."""
     out = {"next_1d": None, "next_5d": None, "next_20d": None}
-    dates = [r["日期"] for r in rows]
-    try:
-        i = dates.index(decision_date)
-    except ValueError:
-        # 决策日非交易日：取 <= 决策日的最近交易日
-        for j in range(len(dates) - 1, -1, -1):
-            if dates[j] <= decision_date:
-                i = j
-                break
-        else:
-            return out
-    base = rows[i]["收盘"]
+    dates = [str(r["日期"])[:10] for r in rows]
+    candidates = [j for j, date in enumerate(dates) if date <= decision_date]
+    if not candidates:
+        return out
+    i = candidates[-1]
     for horizon, key in ((1, "next_1d"), (5, "next_5d"), (20, "next_20d")):
-        if i + horizon < len(rows):
-            out[key] = (rows[i + horizon]["收盘"] / base - 1) * 100
+        entry, exit_idx = i + 1, i + horizon
+        if exit_idx < len(rows) and entry < len(rows):
+            out[key] = (float(rows[exit_idx]["收盘"]) / float(rows[entry]["开盘"]) - 1) * 100
     return out
 
 
@@ -103,14 +98,19 @@ def technical_signal(rows: list) -> dict:
     }
 
 
+FLAT_THRESHOLD_PCT = 1.0
+ROUND_TRIP_COST_PCT = 0.2
+
+
 def grade(action: str, ret5: float) -> str:
     """方向判定（±1% 阈值过滤噪声）。"""
     if ret5 is None:
         return "无数据"
+    ret5 = round(ret5, 2)
     if action == "买入":
-        return "命中" if ret5 > 1.0 else ("反向" if ret5 < -1.0 else "平")
+        return "命中" if ret5 > FLAT_THRESHOLD_PCT else ("反向" if ret5 < -FLAT_THRESHOLD_PCT else "平")
     if action == "卖出":
-        return "命中" if ret5 < -1.0 else ("反向" if ret5 > 1.0 else "平")
+        return "命中" if ret5 < -FLAT_THRESHOLD_PCT else ("反向" if ret5 > FLAT_THRESHOLD_PCT else "平")
     return "中性"  # 持有
 
 
@@ -203,6 +203,10 @@ def main():
             "ticker": ticker, "date": date, "action": action,
             "confidence": conf, "agreement": agreement,
             "ret_1d": fr["next_1d"], "ret_5d": fr["next_5d"], "ret_20d": fr["next_20d"],
+            "entry_date": (rows_all[decision_idx + 1]["日期"]
+                           if decision_idx + 1 < len(rows_all) else None),
+            "exit_date": (rows_all[decision_idx + 5]["日期"]
+                          if decision_idx + 5 < len(rows_all) else None),
             "grade": g,
         }
         results.append(row)
@@ -221,24 +225,42 @@ def main():
             (r["action"] == "卖出" and r["ret_20d"] < -1)))
         acc20 = hits20 / len(d20) * 100 if d20 else 0
         avg_ret = [r["ret_5d"] for r in results if r["ret_5d"] is not None]
-        # 简单策略收益：买入持有5日/卖出规避5日/持有算0
-        strat_rets = []
-        for r in results:
-            if r["action"] == "买入" and r["ret_5d"] is not None:
-                strat_rets.append(r["ret_5d"])
-            elif r["action"] == "卖出" and r["ret_5d"] is not None:
-                strat_rets.append(-r["ret_5d"])
-            else:
-                strat_rets.append(0.0)
+        # Non-overlapping long-only rule baseline; records are sequenced per ticker.
+        equity = 1.0
+        last_exit_by_ticker = {}
+        executed = 0
+        for r in sorted(results, key=lambda x: (x["ticker"], x["date"])):
+            if r["action"] != "买入" or r["ret_5d"] is None:
+                continue
+            if r["date"] <= last_exit_by_ticker.get(r["ticker"], ""):
+                continue
+            net = r["ret_5d"] - ROUND_TRIP_COST_PCT
+            equity *= max(0.0, 1 + net / 100)
+            r["baseline_net_ret_5d_pct"] = round(net, 2)
+            last_exit_by_ticker[r["ticker"]] = r["exit_date"]
+            executed += 1
+        strategy_ret = (equity - 1) * 100
         summary = {
             "mode": "live" if args.live else "mock",
+            "is_ai_backtest": bool(args.live),
+            "assumptions": {"entry": "next trading session open after decision",
+                            "exit": "5th trading session close after decision",
+                            "direction_threshold_pct": FLAT_THRESHOLD_PCT,
+                            "round_trip_cost_pct": ROUND_TRIP_COST_PCT,
+                            "baseline": "non-overlapping long-only buy signals; mock is rule-based, not AI"},
             "n_samples": len(results),
+            "n_pending_5d": sum(1 for r in results if r["ret_5d"] is None),
+            "coverage_5d_pct": round(sum(1 for r in results if r["ret_5d"] is not None) /
+                                     len(results) * 100, 1) if results else None,
+            "baseline_n_trades": executed,
+            "strategy_compounded_return_pct": round(strategy_ret, 2),
+            "cost_round_trip_pct": ROUND_TRIP_COST_PCT,
             "n_directional": len(directional),
             "direction_accuracy_pct": round(acc, 1),
             "direction_accuracy_20d_pct": round(acc20, 1),
             "n_directional_20d": len(d20),
             "avg_5d_return_all_pct": round(sum(avg_ret) / len(avg_ret), 2) if avg_ret else None,
-            "strategy_avg_5d_pct": round(sum(strat_rets) / len(strat_rets), 2),
+            "strategy_avg_5d_pct": round(strategy_ret, 2),
             "action_dist": {a: sum(1 for r in results if r["action"] == a)
                             for a in ("买入", "持有", "卖出")},
             "detail": results,

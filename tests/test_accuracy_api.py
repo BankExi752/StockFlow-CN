@@ -236,8 +236,8 @@ def test_accuracy_endpoint_aggregation(seeded_client):
 
     # note 口径文案
     note = body["note"]
-    assert "5 个交易日" in note
-    assert "持有不计入" in note and "回测同口径" in note
+    assert "T+1开盘" in note and "第5个交易日" in note
+    assert "非模拟组合回测" in note and "未扣交易成本" in note
 
 
 def test_accuracy_recent_limit_10(client):
@@ -293,7 +293,8 @@ def test_accuracy_empty_history(client):
         r = client.get(f"/api/paper/{token}/accuracy")
         assert r.status_code == 200
         b = r.json()
-        assert b["total"] == {"n_judged": 0, "n_win": 0,
+        assert b["total"] == {"n_judged": 0, "n_pending": 0, "n_win": 0,
+                              "coverage_pct": None,
                               "win_rate_pct": None, "avg_ret_5d_pct": None}
         assert b["by_action"]["买入"]["n"] == 0
         assert b["by_confidence"]["high"]["win_rate_pct"] is None

@@ -138,15 +138,13 @@ def parse_decision_json(text: str) -> Optional[dict]:
     return None
 
 
-def majority_vote(samples: List[dict]) -> dict:
-    """自洽性投票：对多次采样的裁决做多数表决，返回投票结果与一致率。
-
-    action 取众数；数值字段取中位数（抗单次异常）；一致率 = 众数占比。
-    平票时按 票数 > confidence > 风险低 顺序选。
-    """
+def majority_vote(samples: List[dict], attempted: Optional[int] = None) -> dict:
+    """多数表决；agreement 以计划采样数为分母，失败采样不会被隐藏。"""
+    attempted = max(len(samples), attempted or len(samples))
     if not samples:
         return {"action": "持有", "target_price": None, "confidence": 0.5,
-                "risk_score": 0.5, "reasoning": "（无有效采样）", "agreement": 0.0}
+                "risk_score": 0.5, "reasoning": "（无有效采样）", "agreement": 0.0,
+                "valid_samples": 0, "attempted_samples": attempted}
     counts: dict = {}
     for s in samples:
         counts[s["action"]] = counts.get(s["action"], 0) + 1
@@ -172,7 +170,9 @@ def majority_vote(samples: List[dict]) -> dict:
         "confidence": median([s["confidence"] for s in group]),
         "risk_score": median([s["risk_score"] for s in group]),
         "reasoning": reasoning,
-        "agreement": len(group) / len(samples),
+        "agreement": len(group) / attempted,
+        "valid_samples": len(samples),
+        "attempted_samples": attempted,
     }
 
 
@@ -264,24 +264,31 @@ def create_risk_manager(llm: BaseChatModel, config: Optional[dict] = None) -> Ca
     def node(state: dict) -> dict:
         n = n_samples if voting_enabled else 1
         parsed_list, texts = [], []
+        degraded_samples = failed_samples = 0
         for i in range(n):
             perspective = (_SAMPLE_PERSPECTIVES[i % len(_SAMPLE_PERSPECTIVES)]
                             if n > 1 else "")
             result = sample_once(state, perspective)
             if result is None:
+                failed_samples += 1
                 continue
             parsed, text = result
             if parsed.get("degraded") and n > 1:
-                # 降级解析的样本不参与投票（拍脑袋/半拍脑袋值污染中位数），仅最后兜底
+                # 降级解析不参与投票，但应计入采样质量统计。
+                degraded_samples += 1
                 continue
             parsed_list.append(parsed)
             texts.append(text)
 
         if parsed_list:
-            voted = majority_vote(parsed_list) if len(parsed_list) > 1 else {
-                **parsed_list[0], "agreement": 1.0}
-            agreement_note = (f"\n\n（本决策由 {len(parsed_list)} 次独立采样投票产生，"
-                               f"一致率 {voted['agreement']:.0%}）" if len(parsed_list) > 1 else "")
+            voted = majority_vote(parsed_list, attempted=n)
+            voted.update({"valid_samples": len(parsed_list), "attempted_samples": n,
+                          "failed_samples": failed_samples,
+                          "degraded_samples": degraded_samples})
+            voted["decision_uncertain"] = len(parsed_list) < n
+            agreement_note = (f"\n\n（投票一致率 {voted['agreement']:.0%}，"
+                               f"有效采样 {len(parsed_list)}/{n}；一致率按计划采样数计算，"
+                               "模型自报置信度不是校准概率）")
             summary = (
                 f"最终交易决策: {voted['action']}\n"
                 f"决策理由: {voted['reasoning']}\n"
@@ -294,8 +301,14 @@ def create_risk_manager(llm: BaseChatModel, config: Optional[dict] = None) -> Ca
             return {"final_trade_decision": summary,
                     "final_decision_structured": voted}
         # 全部失败：降级持有
+        fallback = majority_vote([], attempted=n)
+        fallback.update({"valid_samples": 0, "attempted_samples": n,
+                         "failed_samples": failed_samples,
+                         "degraded_samples": degraded_samples,
+                         "decision_uncertain": True})
         return {"final_trade_decision": (
-            "最终交易决策: 持有\n（风险经理裁决失败，按默认降级为持有，请检查 LLM 配置。）")}
+            "最终交易决策: 持有\n（风险经理裁决失败，按默认降级为持有，请检查 LLM 配置。）"),
+                "final_decision_structured": fallback}
 
     node.__name__ = "risk_manager"
     return node

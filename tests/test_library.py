@@ -192,8 +192,52 @@ def test_empty_root_is_graceful(monkeypatch, tmp_path):
 # ---------- 路由契约 ----------
 
 def test_router_paths_carry_api_prefix():
-    """路由路径必须带 /api 前缀（前端契约，且两条都是 GET）。"""
+    """路由路径必须带 /api 前缀；读 GET，写 POST/DELETE。"""
     got = [(r.path, sorted(r.methods)) for r in library.router.routes]
     assert ("/api/library", ["GET"]) in got
+    assert ("/api/library", ["POST"]) in got
     assert ("/api/library/{slug:path}", ["GET"]) in got
+    assert ("/api/library/{slug:path}", ["DELETE"]) in got
     assert all(p.startswith("/api/") for p, _ in got)
+
+
+# ---------- 写接口 ----------
+
+def test_save_creates_document(lib_root):
+    out = library.save_document("我的复盘笔记", "# 我的复盘笔记\n\n今天研究了 600036。",
+                                category="docs/我的笔记")
+    assert out["slug"] and out["category"] == "docs/我的笔记"
+    body = library.list_library()
+    assert any(i["slug"] == out["slug"] and i["title"] == "我的复盘笔记" for i in body["items"])
+    doc = library.get_document(out["slug"])
+    assert "600036" in doc["markdown"]
+    assert (lib_root / "docs" / "我的笔记" / f"{out['slug']}.md").exists()
+
+
+def test_save_with_slug_updates_in_place(lib_root):
+    created = library.save_document("初稿", "# 初稿\n\nv1", category="docs")
+    edited = library.save_document("初稿", "# 初稿\n\nv2", slug=created["slug"])
+    assert edited["slug"] == created["slug"]
+    assert library.get_document(created["slug"])["markdown"].endswith("v2")
+
+
+def test_save_rejects_bad_category(lib_root):
+    with pytest.raises(ValueError):
+        library.save_document("x", "y", category="../../etc")
+    with pytest.raises(ValueError):
+        library.save_document("", "y")
+
+
+def test_delete_document(lib_root):
+    created = library.save_document("待删除", "# 待删除\n\n内容", category="docs")
+    assert library.delete_document(created["slug"]) is True
+    assert library.get_document(created["slug"]) is None
+    assert library.delete_document(created["slug"]) is False
+
+
+def test_write_requires_token(lib_root):
+    """写接口未带有效 token → 404（会话不存在），不会落盘。"""
+    from webapp import library as lib
+    with pytest.raises(HTTPException) as ei:
+        lib._require_token("no-such-token")
+    assert ei.value.status_code == 404

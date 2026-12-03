@@ -1894,7 +1894,7 @@ def paper_order(token: str, body: OrderBody):
 def _judge_history(items: list) -> tuple:
     """按 5 日窗口逐条评判历史决策（track / accuracy 共用，不新表不落库）。
 
-    口径与 backtest.py 一致（不改动）：决策日收盘为基，5 个交易日后收盘对比；
+    决策日期对齐至最近一个不晚于决策日的交易日；T+1 开盘入场、决策后第5个交易日收盘评估；
     买入且 ret > +1% 赢；卖出且 ret < -1% 赢；持有不计入；|ret| ≤ 1% 记平。
     返回 (judged, pending)：judged 每条含 ret_5d / win / result / expected；
     数据源失败或窗口未满 5 日 → 该条归 pending（不猜结果）。
@@ -1920,12 +1920,14 @@ def _judge_history(items: list) -> tuple:
             if df is None or df.empty:
                 pending.append(rec); continue
             df = df.sort_values("日期")
-            dates = df["日期"].tolist()
-            if it["trade_date"] not in dates:
+            dates = [str(x)[:10] for x in df["日期"].tolist()]
+            prior = [j for j, date in enumerate(dates) if date <= it["trade_date"]]
+            if not prior:
                 pending.append(rec); continue
-            i = dates.index(it["trade_date"])
+            i = prior[-1]
             if i + 5 < len(df):
-                ret5 = (float(df.iloc[i + 5]["收盘"]) / float(df.iloc[i]["收盘"]) - 1) * 100
+                entry = float(df.iloc[i + 1]["开盘"])
+                ret5 = (float(df.iloc[i + 5]["收盘"]) / entry - 1) * 100
                 ret5 = round(ret5, 2)   # 先取整再判定：展示值与赢/平口径一致（恰 ±1.00% 记平）
                 rec["ret_5d"] = ret5
                 if abs(ret5) <= 1.0:
@@ -1976,9 +1978,9 @@ def _accuracy_buckets(judged: list) -> tuple:
     return by_action, by_confidence
 
 
-_ACCURACY_NOTE = ("口径：决策日收盘为基，5 个交易日后收盘对比（腾讯前复权K线）；"
-                  "买入且 5 日涨 >+1% 记赢，卖出且 5 日跌 <-1% 记赢，|涨跌| ≤1% 记平，"
-                  "持有不计入；与 backtest.py 回测同口径。")
+_ACCURACY_NOTE = ("AI历史决策评估（非模拟组合回测）：决策日对齐至最近交易日，"
+                  "T+1开盘入场、第5个交易日收盘评估（腾讯前复权K线）；"
+                  "买入涨幅>+1%/卖出跌幅<-1%记赢，|涨跌|≤1%记平；未扣交易成本。")
 
 
 @app.get("/api/paper/{token}/track")
@@ -1997,6 +1999,8 @@ def paper_track(token: str):
     wins = sum(1 for r in judged if r["win"])
     stats = {
         "n_total": len(items), "n_judged": len(judged), "n_pending": len(pending),
+        "coverage_pct": round(len(judged) / (len(judged) + len(pending)) * 100, 1)
+                        if judged or pending else None,
         "n_win": wins, "win_rate_pct": round(wins / len(judged) * 100, 1) if judged else None,
         "avg_ret_5d_pct": round(sum(r["ret_5d"] for r in judged) / len(judged), 2) if judged else None,
         # ---- 扩展字段（新增，不动旧字段） ----
@@ -2019,11 +2023,13 @@ def paper_accuracy(token: str):
     items = s.get("history", [])
 
     def _payload() -> dict:
-        judged, _pending = _judge_history(items)
+        judged, pending = _judge_history(items)
         by_action, by_confidence = _accuracy_buckets(judged)
         wins = sum(1 for r in judged if r["win"])
         total = {
-            "n_judged": len(judged), "n_win": wins,
+            "n_judged": len(judged), "n_pending": len(pending), "n_win": wins,
+            "coverage_pct": round(len(judged) / (len(judged) + len(pending)) * 100, 1)
+                            if judged or pending else None,
             "win_rate_pct": round(wins / len(judged) * 100, 1) if judged else None,
             "avg_ret_5d_pct": round(sum(r["ret_5d"] for r in judged) / len(judged), 2) if judged else None,
         }

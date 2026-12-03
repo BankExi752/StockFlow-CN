@@ -127,12 +127,24 @@ def _judge_with_tail(signal_day_close, tail_closes, n_before=70):
     return df, i
 
 
+def test_judge_uses_t_plus_one_open_entry():
+    df = generate_signals(_mk_df(_down_then_up()))
+    i = df.index[df["signal"] == "买入"][0]
+    entry_open = float(df["close"].iloc[i]) * 0.9
+    df.loc[i + 1, "open"] = entry_open
+    df.loc[i + 5, "close"] = entry_open * 1.02
+    judged, _ = judge_signals(df)
+    record = next(r for r in judged if r["idx"] == i)
+    assert record["entry_price"] == entry_open
+    assert record["ret_5d"] == 2.0
+
+
 def test_judge_buy_win():
     """买入后第 5 日 +2% → 赢。"""
     closes = _down_then_up()
     df = generate_signals(_mk_df(closes))
     i = df.index[df["signal"] == "买入"][0]
-    base = df["close"].iloc[i]
+    base = df["open"].iloc[i + 1]
     for j in range(1, 8):
         df.loc[i + j, "close"] = base * (1 + 0.02) if j == 5 else df["close"].iloc[i + j]
     judged, pending = judge_signals(df)
@@ -148,7 +160,7 @@ def test_judge_buy_lose():
     closes = _down_then_up()
     df = generate_signals(_mk_df(closes))
     i = df.index[df["signal"] == "买入"][0]
-    base = df["close"].iloc[i]
+    base = df["open"].iloc[i + 1]
     df.loc[i + 5, "close"] = base * 0.98
     judged, _ = judge_signals(df)
     r = [x for x in judged if x["action"] == "买入" and x["date"] == df["date"].iloc[i]][0]
@@ -161,7 +173,7 @@ def test_judge_flat_exactly_1pct():
     closes = _down_then_up()
     df = generate_signals(_mk_df(closes))
     i = df.index[df["signal"] == "买入"][0]
-    base = df["close"].iloc[i]
+    base = df["open"].iloc[i + 1]
     df.loc[i + 5, "close"] = base * 1.01
     judged, _ = judge_signals(df)
     r = [x for x in judged if x["date"] == df["date"].iloc[i]][0]
@@ -280,12 +292,18 @@ def test_strategy_curve_accumulates_buy_rets():
     buys = [r for r in judged if r["action"] == "买入"]
     if not buys:
         pytest.skip("合成序列无买入信号")
-    # 曲线末值 = 全部已判定买入信号 ret_5d 之和
-    assert abs(out["strategy_ret_pct"] -
-               round(sum(r["ret_5d"] for r in buys), 2)) < 0.05
-    # 前向填充单调性：strategy 不应出现回撤之外的负跳变（逐笔累加非递减判断仅当
-    # ret 为正；此处只校验第一条信号评估日前恒为 0）
-    first_settle = min(r["idx"] + 5 for r in buys)
+    # Curve compounds net returns from accepted non-overlapping long trades.
+    accepted = []
+    last_exit = -1
+    for trade in sorted(buys, key=lambda r: r["idx"]):
+        if trade["idx"] + 1 > last_exit:
+            accepted.append(trade)
+            last_exit = trade["idx"] + 5
+    expected = 1.0
+    for trade in accepted:
+        expected *= max(0.0, 1 + (trade["ret_5d"] - 0.2) / 100)
+    assert abs(out["strategy_ret_pct"] - round((expected - 1) * 100, 2)) < 0.01
+    first_settle = min(r["idx"] + 5 for r in accepted)
     assert all(v == 0.0 for v in out["curve"]["strategy"][:first_settle])
 
 

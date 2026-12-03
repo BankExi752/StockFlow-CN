@@ -301,14 +301,17 @@ def get_market_data(symbol: str, end_date: str, lookback_days: int = 365,
         lines.append(f"KDJ: K={_fmt(last['K'])}  D={_fmt(last['D'])}  J={_fmt(last['J'])}")
 
         close = df["close"]
-        if len(close) >= 60:
+        if len(close) >= 61:
+            ma60_prev = df['MA60'].iloc[-6]
+            ma60_direction = ('上行' if last['MA60'] > ma60_prev else
+                              '下行' if last['MA60'] < ma60_prev else '走平')
             lines += ["", "【阶段涨跌幅（多时间框架）】",
                       f"近1日 {_fmt((close.iloc[-1] / close.iloc[-2] - 1) * 100)}%  "
                       f"近5日 {_fmt((close.iloc[-1] / close.iloc[-6] - 1) * 100)}%  "
                       f"近20日 {_fmt((close.iloc[-1] / close.iloc[-21] - 1) * 100)}%  "
                       f"近60日 {_fmt((close.iloc[-1] / close.iloc[-61] - 1) * 100)}%",
                       f"区间最高 {_fmt(df['high'].max())}  区间最低 {_fmt(df['low'].min())}",
-                      f"60日均线方向: {'上行' if close.iloc[-1] > last['MA60'] else '下行'}"
+                      f"现价={_fmt(close.iloc[-1])}  60日均线斜率方向: {ma60_direction}"
                       f"（现价相对MA60 {'溢价' if close.iloc[-1] > last['MA60'] else '折价'}"
                       f" {_fmt(abs((close.iloc[-1] / last['MA60'] - 1) * 100))}%）"]
 
@@ -344,9 +347,8 @@ def get_fundamentals(symbol: str, cache_ttl: int = 12 * 3600,
                      as_of: Optional[str] = None) -> str:
     """财务摘要（乐咕乐股）+ 估值快照（东财 stock_value_em，经列名归一适配器）。
 
-    as_of（YYYY-MM-DD）：历史时点重放——财报期与估值行均截止到该日期，
-    防止回测时用到未来才披露的财报（财报公布晚于报告期末约 1-4 个月，
-    此处按"报告期末 <= as_of"近似，已显著强于不过滤）。
+    as_of（YYYY-MM-DD）：历史时点重放。估值按实际交易日过滤；财务摘要若不含
+    可验证公告日，则不用于历史重放，避免将报告期末误当作公开披露日。
     """
     s = _norm_symbol(symbol)
     key = f"fundamentals:{s}:{as_of or 'latest'}"
@@ -369,13 +371,17 @@ def get_fundamentals(symbol: str, cache_ttl: int = 12 * 3600,
         val = _fetch_with_retry(pull_val, retries=2)
         if fin is None and val is None:
             return None  # 双源全失败 → 不缓存，让上层降级
+        finance_asof_unavailable = False
         if fin is not None and as_of:
-            # 财务摘要列为报告期（20260630 等），过滤掉晚于 as_of 的报告期
-            date_cols = [c for c in fin.columns
-                         if c not in ("选项", "指标") and str(c).isdigit() and len(str(c)) == 8]
-            keep = [c for c in date_cols if str(c) <= as_of.replace("-", "")]
-            if keep:
-                fin = fin[["选项", "指标"] + keep] if "选项" in fin.columns else fin[["指标"] + keep]
+            # 报告期不等于披露日；没有公告日就无法证明该财务值在历史时点已公开。
+            disclosure_col = next((c for c in fin.columns
+                                   if str(c) in ("公告日期", "披露日期", "公告日")), None)
+            if disclosure_col is None:
+                fin = None
+                finance_asof_unavailable = True
+            else:
+                disclosed = pd.to_datetime(fin[disclosure_col], errors="coerce")
+                fin = fin.loc[disclosed.dt.strftime("%Y-%m-%d") <= as_of]
         if val is not None and as_of and "trade_date" in val.columns:
             val = val[val["trade_date"].astype(str) <= as_of]
             if val.empty:
@@ -393,7 +399,11 @@ def get_fundamentals(symbol: str, cache_ttl: int = 12 * 3600,
         if val is not None:
             parts += ["", "【最新估值指标】"] + _valuation_snapshot_lines(val)
         if fin is None:
-            parts += ["", "数据源说明：财务摘要本次未取到（乐咕乐股），以上仅为估值快照（东方财富），"
+            if finance_asof_unavailable:
+                parts += ["", "数据源说明：历史回放时财务摘要未提供可验证的实际披露日期，"
+                          "为避免前视偏差已排除；以上仅为截至指定日期的估值快照（东方财富）。"]
+            else:
+                parts += ["", "数据源说明：财务摘要本次未取到（乐咕乐股），以上仅为估值快照（东方财富），"
                           "不构成完整基本面数据。"]
         elif val is None:
             parts += ["", "数据源说明：估值指标本次未取到（东方财富估值接口），以上仅为财务摘要。"]

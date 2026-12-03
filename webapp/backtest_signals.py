@@ -33,8 +33,11 @@ JUDGE_WINDOW = 5           # 判定窗口：信号日后 5 个交易日
 FLAT_THRESHOLD = 1.0       # |ret| ≤ 1% 记平
 MAX_SIGNALS = 30            # 响应里 signals 明细最多 30 条
 
-_NOTE = ("规则信号回测（非AI）：MA5/MA20交叉+MACD/RSI过滤；"
-         "5日±1%判定，与AI决策准确率同口径；冷却期5日")
+ROUND_TRIP_COST_PCT = 0.2       # illustrative 0.1% per side; configurable in engine
+
+_NOTE = ("规则信号回测（非AI，非预测或AI绩效）：MA5/MA20交叉+MACD/RSI过滤；"
+         "信号后下一交易日开盘买入、信号后第5交易日收盘评估；方向阈值±1%；"
+         "曲线为不重叠的多头交易、含示例往返成本0.2%；未计税费细项/滑点影响")
 
 
 # ---------- 聚合工具（与 server._agg_bucket/_conf_tier 同语义，独立实现） ----------
@@ -124,7 +127,7 @@ def generate_signals(df: pd.DataFrame) -> pd.DataFrame:
 def judge_signals(df: pd.DataFrame) -> tuple:
     """对 generate_signals 输出的 df 逐条判定 5 日窗口。
 
-    df 已含全部日线 → 直接 iloc 前后取收盘，绝不发起网络请求。
+    T+1 开盘入场，信号后第 5 个交易日收盘出场；df 已含全部日线，绝不发网络请求。
     返回 (judged, pending)：
       judged 每条 {date, action, confidence, ret_5d, result(赢/输/平), win(bool),
                    idx(信号日行号，供曲线对齐，内部字段)}；
@@ -143,12 +146,19 @@ def judge_signals(df: pd.DataFrame) -> tuple:
                "confidence": (float(df["confidence"].iloc[i])
                               if df["confidence"].iloc[i] is not None and
                               not pd.isna(df["confidence"].iloc[i]) else None),
-               "ret_5d": None, "result": None, "win": None, "idx": int(i)}
-        if i + JUDGE_WINDOW < n:           # 与 _judge_history 同款：i+5 必须存在
-            base = float(df["close"].iloc[i])
-            ret5 = (float(df["close"].iloc[i + JUDGE_WINDOW]) / base - 1) * 100
-            ret5 = round(ret5, 2)          # 先 round 再判定（恰 ±1.00% 记平）
+               "ret_5d": None, "net_ret_5d": None, "entry_date": None, "entry_price": None,
+               "exit_date": None, "exit_price": None,
+               "result": None, "win": None, "idx": int(i)}
+        entry_idx, exit_idx = i + 1, i + JUDGE_WINDOW
+        if exit_idx < n and entry_idx < n and "open" in df.columns:
+            base = float(df["open"].iloc[entry_idx])
+            ret5 = (float(df["close"].iloc[exit_idx]) / base - 1) * 100
+            rec.update(entry_date=str(df["date"].iloc[entry_idx])[:10], entry_price=base,
+                       exit_date=str(df["date"].iloc[exit_idx])[:10],
+                       exit_price=float(df["close"].iloc[exit_idx]))
+            ret5 = round(ret5, 2)
             rec["ret_5d"] = ret5
+            rec["net_ret_5d"] = round(ret5 - ROUND_TRIP_COST_PCT, 2)
             if abs(ret5) <= FLAT_THRESHOLD:
                 rec["win"] = False
                 rec["result"] = "平"
@@ -167,12 +177,7 @@ def judge_signals(df: pd.DataFrame) -> tuple:
 # ---------- 聚合响应 ----------
 
 def backtest_payload(df: pd.DataFrame, code: str, name: str) -> dict:
-    """generate_signals + judge_signals 结果聚合成 API 响应（契约字段见模块 docstring）。
-
-    curve：按全部交易日对齐——strategy 为买入信号 ret_5d 在其评估日
-    （信号日+5 交易日）逐笔累加（非复利、无费用，卖出不计入曲线），
-    未到评估日的前向填充；benchmark 为区间收盘价归一化累计涨跌%。
-    """
+    """generate_signals + judge_signals aggregation, retaining legacy response keys."""
     judged, pending = judge_signals(df)
 
     # ---- stats ----
@@ -187,6 +192,9 @@ def backtest_payload(df: pd.DataFrame, code: str, name: str) -> dict:
         "n_total": len(judged) + len(pending),
         "n_judged": len(judged),
         "n_pending": len(pending),
+        "coverage_pct": round(len(judged) / (len(judged) + len(pending)) * 100, 1)
+                        if judged or pending else None,
+        "cost_round_trip_pct": ROUND_TRIP_COST_PCT,
         "n_win": wins,
         "win_rate_pct": round(wins / len(judged) * 100, 1) if judged else None,
         "avg_ret_5d_pct": (round(sum(r["ret_5d"] for r in judged) / len(judged), 2)
@@ -200,7 +208,10 @@ def backtest_payload(df: pd.DataFrame, code: str, name: str) -> dict:
     all_recs = sorted(judged + pending, key=lambda r: r["idx"], reverse=True)
     signals_out = [
         {"date": r["date"], "action": r["action"], "confidence": r["confidence"],
-         "ret_5d": r["ret_5d"], "result": r["result"], "win": r["win"]}
+         "entry_date": r["entry_date"], "entry_price": r["entry_price"],
+         "exit_date": r["exit_date"], "exit_price": r["exit_price"],
+         "ret_5d": r["ret_5d"], "net_ret_5d": r["net_ret_5d"],
+         "result": r["result"], "win": r["win"]}
         for r in all_recs[:MAX_SIGNALS]
     ]
 
@@ -211,17 +222,27 @@ def backtest_payload(df: pd.DataFrame, code: str, name: str) -> dict:
         base_px = float(df["close"].iloc[0])
         benchmark = [round((float(df["close"].iloc[i]) / base_px - 1) * 100, 2)
                     for i in range(n)]
-        # strategy：买入信号在评估日（idx+5）结算 ret_5d，逐笔累加后前向填充
+        # Non-overlapping long-only positions; compound net returns at exit dates.
         strat = [0.0] * n
-        cum = 0.0
-        settles = sorted((r["idx"] + JUDGE_WINDOW, r["ret_5d"])
-                         for r in judged if r["action"] == "买入")
-        k = 0
+        equity = 1.0
+        eligible = sorted((r for r in judged if r["action"] == "买入"),
+                          key=lambda r: r["idx"])
+        next_entry_idx = 0
+        last_exit_idx = -1
         for i in range(n):
-            while k < len(settles) and settles[k][0] <= i:
-                cum += settles[k][1]
-                k += 1
-            strat[i] = round(cum, 2)
+            while next_entry_idx < len(eligible):
+                trade = eligible[next_entry_idx]
+                entry_idx, exit_idx = trade["idx"] + 1, trade["idx"] + JUDGE_WINDOW
+                if entry_idx <= i and exit_idx <= i:
+                    if entry_idx > last_exit_idx:
+                        equity *= max(0.0, 1 + (trade["ret_5d"] - ROUND_TRIP_COST_PCT) / 100)
+                        last_exit_idx = exit_idx
+                    next_entry_idx += 1
+                elif exit_idx <= i:
+                    next_entry_idx += 1
+                else:
+                    break
+            strat[i] = round((equity - 1) * 100, 2)
         strategy_ret_pct = strat[-1] if strat else None
         benchmark_ret_pct = benchmark[-1] if benchmark else None
         curve = {"dates": dates, "strategy": strat, "benchmark": benchmark}

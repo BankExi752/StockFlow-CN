@@ -91,8 +91,9 @@ def test_as_of_before_all_valuation_rows_degrades_to_finance_only(monkeypatch):
     _purge("600992", "2026-06-30")
     text = src.get_fundamentals("600992", cache_ttl=0, as_of="2026-06-30")
     assert "【最新估值指标】" not in text
-    assert "估值指标本次未取到" in text
-    assert "净利润" in text  # 财务摘要不受估值失败牵连
+    assert "历史回放时财务摘要未提供可验证的实际披露日期" in text
+    assert "截至指定日期的估值快照" in text
+    assert "净利润" not in text  # 报告期末不是披露日，历史回放必须排除
     _purge("600992", "2026-06-30")
 
 

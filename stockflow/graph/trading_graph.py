@@ -192,8 +192,11 @@ class TradingGraph:
                 "risk_score": structured.get("risk_score", 0.5),
                 "reasoning": structured.get("reasoning", ""),
             }
-            if "agreement" in structured:
-                decision["agreement"] = structured["agreement"]
+            for key in ("agreement", "valid_samples", "attempted_samples",
+                        "failed_samples", "degraded_samples", "decision_uncertain"):
+                if key in structured:
+                    decision[key] = structured[key]
+            decision["confidence_type"] = "llm_self_report_uncalibrated"
         else:
             decision = extract_decision(final_state.get("final_trade_decision", ""), ticker)
 
@@ -242,27 +245,30 @@ class TradingGraph:
         try:
             from stockflow.dataflows.akshare_source import get_market_data
             text = get_market_data(ticker, trade_date, lookback_days=120, cache_ttl=3600)
-            # 输出格式: "MA5=39.94  MA10=39.57  MA20=39.13  MA60=38.03" + "60日均线方向: 上行/下行"
+            # 读取数据源明确输出的现价与均线斜率，不能把 MA5 当作收盘价。
             import re
-            close_m = re.search(r"MA5=\s*([\d.]+)", text)  # MA5 近似现价（取不到则放弃）
+            close_m = re.search(r"现价=\s*([\d.]+)", text)
             ma10_m = re.search(r"MA10=\s*([\d.]+)", text)
             ma20_m = re.search(r"MA20=\s*([\d.]+)", text)
             ma60_m = re.search(r"MA60=\s*([\d.]+)", text)
-            ma60_dir = re.search(r"60日均线方向[:：]?\s*(上行|下行|走平)", text)
-            if not (close_m and ma20_m and ma60_m and ma60_dir):
+            ma60_dir = re.search(r"60日均线斜率方向[:：]?\s*(上行|下行|走平)", text)
+            if not (close_m and ma10_m and ma20_m and ma60_m and ma60_dir):
+                decision["trend_guard_status"] = "unavailable"
                 return decision
-            close, ma10 = float(close_m.group(1)), (float(ma10_m.group(1)) if ma10_m else None)
+            close, ma10 = float(close_m.group(1)), float(ma10_m.group(1))
             ma20, ma60 = float(ma20_m.group(1)), float(ma60_m.group(1))
-            # 下行趋势：60日线下方 + 20日线 < 60日线（或 60 日线方向明确下行）
+            # 下行趋势：现价低于 MA60，且 MA20 低于 MA60 或 MA60 斜率向下。
             in_downtrend = (close < ma60) and (ma20 < ma60 or ma60_dir.group(1) == "下行")
+            decision["trend_guard_status"] = "checked"
             above_ma10 = (ma10 is not None and close >= ma10)
             if in_downtrend and not above_ma10:
                 decision["action_original"] = "买入"
                 decision["action"] = "持有"
                 decision["reasoning"] = ("[趋势拦截：60日线下方且趋势向下，未站上10日线，"
                                          "左侧买入风险高，降为持有] " + decision.get("reasoning", ""))
-        except Exception:
-            pass  # 数据失败不阻塞决策
+        except Exception as exc:
+            logger.warning("趋势拦截数据不可用: %s", str(exc)[:120])
+            decision["trend_guard_status"] = "unavailable"
         return decision
 
     def _save_results(self, ticker: str, trade_date: str, state: dict, decision: dict) -> None:
@@ -294,26 +300,10 @@ _VALID = ("买入", "持有", "卖出")
 
 
 def position_size(decision: dict) -> str:
-    """分级仓位建议（回测标定：conf>=0.75 过滤后准确率 52.2%、收益翻正）。
-
-    conf >= 0.80 且一致率 1.0        → 重仓（单票 20-30%）
-    conf >= 0.75                     → 标准（10-20%）
-    conf >= 0.70                     → 轻仓（5-10%）
-    conf <  0.70 或一致率 < 1.0      → 观望（不建议新开仓）
-    持有动作不涉及仓位。
-    """
-    action = decision.get("action")
-    if action == "持有":
-        return "维持现有仓位（本建议不涉及加减仓）"
-    conf = decision.get("confidence", 0.5)
-    agree = decision.get("agreement", 1.0)
-    if conf < 0.70 or agree < 1.0:
-        return "观望（置信度或一致率不足，不建议新开仓）"
-    if conf >= 0.80 and agree >= 1.0:
-        return "重仓（单票仓位 20%-30%）"
-    if conf >= 0.75:
-        return "标准仓位（10%-20%）"
-    return "轻仓（5%-10%）"
+    """仅提供中性说明；LLM 自报置信度与投票一致率未经概率校准，不映射仓位。"""
+    if decision.get("action") == "持有":
+        return "维持现有仓位；本模型不提供个性化仓位建议"
+    return "未提供仓位建议（模型置信度/投票一致率未经校准，请使用独立风险管理规则）"
 
 
 def extract_decision(text: str, ticker: str = "") -> dict:

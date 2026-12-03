@@ -77,6 +77,15 @@ def test_majority_vote_empty():
     assert v["agreement"] == 0.0
 
 
+def test_majority_vote_counts_failed_samples_in_agreement():
+    sample = {"action": "买入", "target_price": None, "confidence": 0.8,
+              "risk_score": 0.3, "reasoning": "x"}
+    v = majority_vote([sample], attempted=3)
+    assert v["agreement"] == 1 / 3
+    assert v["valid_samples"] == 1
+    assert v["attempted_samples"] == 3
+
+
 def test_schema_hint_is_in_prompts():
     # 保证 schema 提示进入风险经理 prompt（由 create_risk_manager 注入）
     from unittest.mock import MagicMock
