@@ -82,5 +82,6 @@ cd frontend; npm install; npm run dev
 仍未解决：
 - GitHub 远端 404（见第四节）
 - 本机无 mongod → 纯内存模式，重启丢会话（可接受，装 MongoDB 即自动启用）
+- 服务常驻：`serve.ps1` + 启动文件夹 `StockFlow-CN.cmd`（计划任务因权限不足改用兜底方案），日志 `logs/`
 - 模拟盘「决策跟踪 / 准确率 / 即时浮盈」三个接口逐只拉 K 线，慢（8–20s），前端已用按钮手动触发
 - 回测数据（`backtest_*.json`、`pool240_progress.json` 等）是历史产物，仅供对照，不必重新生成

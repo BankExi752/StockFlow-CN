@@ -72,7 +72,7 @@ if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyCon
 
 Write-Host ""
 Write-Host "  访问：http://127.0.0.1:$port"
-Write-Host "  日志：$root\logs\server.log"
+Write-Host "  日志：$root\logs\uvicorn.err.log（stderr）/ uvicorn.out.log / serve.log"
 Write-Host "  停止/取消自启：.\install-autostart.ps1 -Uninstall"
 if ($taskOk) { Write-Host "  自启方式：计划任务「$taskName」（登录时触发）" }
 else { Write-Host "  自启方式：启动文件夹 StockFlow-CN.cmd（登录时触发）" }
