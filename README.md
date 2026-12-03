@@ -37,6 +37,16 @@
 | `-SkipBuild` | 跳过前端构建（用已有 `webapp/static/dist`） |
 | `-Reinstall` | 强制重装 Python 依赖 |
 
+### 常驻运行（推荐日常使用）
+
+```powershell
+.\install-autostart.ps1      # 登录自启 + 崩溃自愈（5 秒后自动重启），并立刻启动
+.\install-autostart.ps1 -Uninstall   # 停止并取消自启
+```
+
+- 后台进程独立于终端，关掉窗口/结束会话都不影响；日志在 `logs/server.log`
+- 有权限时注册计划任务，权限不足时自动退回「启动文件夹 + WMI 拉起」（普通用户即可）
+- 如果用 `start.ps1` 前台启动，关掉那个窗口服务就停了——这是上一次「打不开」的原因
 ### 手动启动
 
 ```powershell

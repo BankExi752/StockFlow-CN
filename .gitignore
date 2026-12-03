@@ -14,6 +14,7 @@ _archive/TradingAgentsCN-20261022/keys/
 
 # Python 虚拟环境
 .venv/
+logs/
 
 # 前端依赖与本地调试产物
 frontend/node_modules/

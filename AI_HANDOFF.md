@@ -36,7 +36,8 @@
 ## 三、运行方式
 
 ```powershell
-.\start.ps1                     # 推荐：一条命令搞定（自动建 venv/装依赖/构建前端）
+.\install-autostart.ps1         # 常驻：登录自启 + 崩溃自愈，立即启动（推荐日常）
+.\start.ps1                     # 前台：一条命令搞定（自动建 venv/装依赖/构建前端）
 .\start.ps1 -Port 9000 -Lan     # 换端口 / 局域网访问
 .\start.ps1 -SkipBuild          # 跳过前端构建
 
