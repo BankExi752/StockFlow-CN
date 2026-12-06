@@ -16,19 +16,26 @@
 
 ## 2. 启动
 
-### 方式 A：一键（Windows）
+### 方式 A：一键（Windows，推荐）
+
+**双击 `StockFlow启动.bat`** —— 就这一下：
+
+- 首次运行会自动建环境、装依赖、建库（约 2–5 分钟），之后约 10 秒就绪
+- 浏览器自动打开 <http://127.0.0.1:8823>
+- 服务在后台常驻：关掉命令行窗口不影响；进程崩溃 5 秒内自动重启
+- 重复双击不会起多个实例：已在运行时只打开浏览器
+- 停止服务：双击 `StockFlow停止.bat`
+
+首次访问会自动签发一个专属链接 `http://127.0.0.1:8823/?token=xxxxx`——
+**这个链接就是你的身份**，收藏它即可。
+
+### 方式 B：前台运行（要看日志/调试时用）
 
 ```powershell
-# 解压后进入目录，双击 start.bat，或：
-.\start.ps1
+.\start.ps1            # 或双击 start.bat；Ctrl+C 停止
 ```
 
-首次会自动：建 `.venv` → 装依赖 → 起服务（约 2–5 分钟，取决于网速）。
-
-浏览器打开 <http://127.0.0.1:8823>。首次访问会自动签发一个专属链接
-`http://127.0.0.1:8823/?token=xxxxx`——**这个链接就是你的身份**，收藏它即可。
-
-### 方式 B：手动
+### 方式 C：手动
 
 ```powershell
 py -3.12 -m venv .venv
@@ -36,12 +43,14 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn webapp.main:web --host 127.0.0.1 --port 8823
 ```
 
-### 常驻运行（关掉窗口也不停，崩溃自动拉起）
+### 开机自动启动
 
 ```powershell
-.\install-autostart.ps1              # 登录自启 + 崩溃 5 秒后自动重启
-.\install-autostart.ps1 -Uninstall   # 取消
+.\install-autostart.ps1              # 登录自启 + 崩溃 5 秒后自动重启（与双击启动共用同一守护进程）
+.\install-autostart.ps1 -Uninstall   # 取消自启并停止服务
 ```
+
+装过之后**每次开机/登录服务自动就绪，直接打开收藏的链接即可**，不用再双击。
 
 ## 3. 配置 AI Key（必做）
 

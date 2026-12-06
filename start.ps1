@@ -5,6 +5,8 @@
 #   .\start.ps1 -Lan            # 监听 0.0.0.0（局域网可访问）
 #   .\start.ps1 -SkipBuild      # 跳过前端构建（用已有 dist）
 #   .\start.ps1 -Reinstall      # 强制重装 Python 依赖
+#
+# 日常推荐：双击「StockFlow启动.bat」——后台常驻 + 自动开浏览器 + 崩溃自愈
 param(
     [int]$Port = 0,
     [switch]$Lan,
@@ -94,5 +96,5 @@ if ($busy) { Fail "端口 $Port 已被占用（PID $($busy.OwningProcess)），�
 
 $shown = if ($Lan) { "http://<本机IP>:$Port" } else { "http://127.0.0.1:$Port" }
 Info "启动中… 稍后浏览器打开 $shown"
-Info "（MongoDB 不可用时自动纯内存模式，会话重启即丢；Ctrl+C 停止）"
+Info "（数据存在 data\stockflow.db，重启不丢；Ctrl+C 停止）"
 & $venvPy -m uvicorn webapp.main:web --host $bind --port $Port

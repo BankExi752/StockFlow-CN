@@ -8,12 +8,18 @@ param([switch]$Uninstall)
 
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$serve = Join-Path $root "serve.ps1"
+$serve = Join-Path $root "daemon.ps1"   # 与本项目的一键启动共用同一个守护进程
 $taskName = "StockFlow-CN"
 $startupCmd = Join-Path ([Environment]::GetFolderPath("Startup")) "StockFlow-CN.cmd"
 $port = if ($env:STOCKFLOW_PORT) { [int]$env:STOCKFLOW_PORT } else { 8823 }
 
 function Stop-Server {
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -match 'uvicorn\s+webapp\.main:web' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-CimInstance Win32_Process -Filter "name='powershell.exe' or name='pwsh.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -match 'daemon\.ps1' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
         ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
 }
@@ -27,13 +33,13 @@ if ($Uninstall) {
     exit 0
 }
 
-if (-not (Test-Path $serve)) { Write-Host "找不到 serve.ps1: $serve" -ForegroundColor Red; exit 1 }
+if (-not (Test-Path $serve)) { Write-Host "找不到 daemon.ps1: $serve" -ForegroundColor Red; exit 1 }
 
 # ---------- 1) 尝试计划任务（需要权限） ----------
 $taskOk = $false
 try {
     $action = New-ScheduledTaskAction -Execute "powershell.exe" `
-        -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$serve`"" `
+        -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$serve`" -Port $port" `
         -WorkingDirectory $root
     $trigger = New-ScheduledTaskTrigger -AtLogOn
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
@@ -48,7 +54,7 @@ try {
 
 # ---------- 2) 兜底：启动文件夹 ----------
 if (-not $taskOk) {
-    $cmd = "@echo off`r`nstart `"`" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$serve`"`r`n"
+    $cmd = "@echo off`r`nstart `"`" powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$serve`" -Port $port`r`n"
     [System.IO.File]::WriteAllText($startupCmd, $cmd, [System.Text.Encoding]::Default)
     Write-Host "[StockFlow] 已写入启动项：$startupCmd" -ForegroundColor Green
 }
@@ -57,16 +63,16 @@ if (-not $taskOk) {
 if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
     Write-Host "[StockFlow] 端口 $port 已在监听，无需重复启动" -ForegroundColor Cyan
 } else {
-    $line = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$serve`""
+    $line = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$serve`" -Port $port"
     try {
         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $line }
         if ($r.ReturnValue -eq 0) {
             Write-Host "[StockFlow] 已启动（PID $($r.ProcessId)）" -ForegroundColor Green
         } else {
-            Write-Host "[StockFlow] WMI 启动失败（$($r.ReturnValue)），请手动运行 .\start.ps1" -ForegroundColor Red
+            Write-Host "[StockFlow] WMI 启动失败（$($r.ReturnValue)），请双击 StockFlow启动.bat" -ForegroundColor Red
         }
     } catch {
-        Write-Host "[StockFlow] WMI 启动异常：$($_.Exception.Message)，请手动运行 .\start.ps1" -ForegroundColor Red
+        Write-Host "[StockFlow] WMI 启动异常：$($_.Exception.Message)，请双击 StockFlow启动.bat" -ForegroundColor Red
     }
 }
 

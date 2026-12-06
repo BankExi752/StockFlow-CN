@@ -20,12 +20,11 @@
 
 ## 快速开始（Windows，推荐）
 
-```powershell
-# 双击 start.bat，或：
-.\start.ps1
-```
+**双击 `StockFlow启动.bat`**：自动建环境/装依赖/起服务，浏览器自动打开；后台常驻、崩溃自愈，重复双击不会重复启动。停止用 `StockFlow停止.bat`。
 
-脚本会自动：建 `.venv` → 装 Python 依赖 → 构建前端（首次）→ 起服务。
+想要打开电脑就能用，再执行一次 `install-autostart.ps1`（登录自启）。
+
+也可以前台运行：双击 `start.bat` 或 `.\start.ps1`。
 浏览器打开 <http://127.0.0.1:8823>，首次访问自动签发专属 token（链接即身份，可分享给局域网同事）。
 
 常用参数：
@@ -42,6 +41,7 @@
 ```powershell
 .\install-autostart.ps1      # 登录自启 + 崩溃自愈（5 秒后自动重启），并立刻启动
 .\install-autostart.ps1 -Uninstall   # 停止并取消自启
+StockFlow启动.bat / StockFlow停止.bat   # 手动一键启停（与自启共用同一守护进程）
 ```
 
 - 后台进程独立于终端，关掉窗口/结束会话都不影响；日志在 `logs/`（`uvicorn.err.log` 是运行日志）
